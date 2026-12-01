@@ -489,8 +489,22 @@ def cmd_evaluate(
         "for operating-point derive; recorded as extras.overrides, refused with "
         "--gate / --blind",
     ),
+    where_specs: list[str] = typer.Option(
+        [],
+        "--where",
+        help="Evaluate only the split's rows whose FIELD equals VALUE (repeatable; "
+        "every pair must hold), e.g. --where view=request_free. The report is named "
+        "for the filter, records it, and hashes the selected rows as its population; "
+        "refused on the test split and with --blind",
+    ),
 ) -> None:
     """Evaluate a checkpoint and write report.{json,md} under output/eval/."""
+    from .evaluation.harness import parse_where
+
+    try:
+        where = parse_where(where_specs)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--where") from exc
     md = load_model_def(model_dir)
     applied: dict[str, Any] = {}
     if set_overrides:
@@ -526,6 +540,7 @@ def cmd_evaluate(
             overrides=applied or None,
             batch_size=batch_size,
             out_dir=out,
+            where=where or None,
         )
     except GateConfigError as exc:
         raise typer.BadParameter(str(exc), param_hint="evaluation") from exc

@@ -722,6 +722,55 @@ def _merge_metrics(
     return merged
 
 
+def parse_where(specs: Sequence[str]) -> dict[str, str]:
+    """``FIELD=VALUE`` pairs for :func:`select_rows`; each field may appear once."""
+    where: dict[str, str] = {}
+    for spec in specs:
+        key, sep, value = spec.partition("=")
+        key = key.strip()
+        if not sep or not key:
+            raise ValueError(f"--where takes FIELD=VALUE; got {spec!r}")
+        if key in where:
+            raise ValueError(f"--where names {key!r} twice")
+        where[key] = value
+    return where
+
+
+def format_where(where: dict[str, str]) -> str:
+    return " and ".join(f"{key}={value}" for key, value in where.items())
+
+
+def _field_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def select_rows(path: Path, where: dict[str, str]) -> tuple[list[dict], str, str, int]:
+    """The rows of a JSONL split whose fields equal every ``where`` value.
+
+    A field compares as text: a string as itself, anything else as its JSON
+    (``true``, ``3``); a row without the field does not match. Returns the
+    rows in file order, the SHA-256 of their lines (the population they make),
+    the SHA-256 of the whole file, and the number of rows the file holds.
+    """
+    import hashlib
+
+    selected = hashlib.sha256()
+    whole = hashlib.sha256()
+    rows: list[dict] = []
+    total = 0
+    with Path(path).open("rb") as handle:
+        for raw in handle:
+            whole.update(raw)
+            if not raw.strip():
+                continue
+            total += 1
+            row = json.loads(raw)
+            if all(key in row and _field_text(row[key]) == value for key, value in where.items()):
+                selected.update(raw)
+                rows.append(row)
+    return rows, selected.hexdigest(), whole.hexdigest(), total
+
+
 def run_evaluation(
     *,
     checkpoint_dir: Path,
@@ -750,6 +799,7 @@ def run_evaluation(
     rows_path: Optional[Path] = None,
     overrides: Optional[dict[str, Any]] = None,
     batch_size: int = 1,
+    where: Optional[dict[str, str]] = None,
 ) -> Report:
     """Run the shared eval loop and write a :class:`Report` JSON.
 
@@ -768,7 +818,10 @@ def run_evaluation(
     (one device sync per chunk); per-row latency is then the chunk's time
     divided by its rows and the report says so (``latency_amortized``). A
     predictor without ``predict_batch`` runs one row at a time whatever the
-    batch size, with a warning.
+    batch size, with a warning. ``where`` keeps only the rows whose fields
+    equal every given value (see :func:`select_rows`); the population is then
+    those rows, so ``split_sha256`` hashes them and the file's own hash is
+    recorded beside the filter.
     """
     discover_plugins()
 
@@ -777,10 +830,21 @@ def run_evaluation(
     out_path = Path(out_path)
 
     split_path = Path(rows_path) if rows_path is not None else dataset_dir / f"{split}.jsonl"
-    rows = list(iter_jsonl(split_path))
-    if not rows:
-        raise ValueError(f"No rows in {split_path}")
-    split_sha256 = sha256_file(split_path)
+    selection: Optional[dict[str, Any]] = None
+    if where:
+        rows, split_sha256, file_sha256, rows_in_split = select_rows(split_path, where)
+        if not rows:
+            raise ValueError(f"No rows in {split_path} match {format_where(where)}")
+        selection = {
+            "where": dict(where),
+            "split_file_sha256": file_sha256,
+            "rows_in_split": rows_in_split,
+        }
+    else:
+        rows = list(iter_jsonl(split_path))
+        if not rows:
+            raise ValueError(f"No rows in {split_path}")
+        split_sha256 = sha256_file(split_path)
     evaluation_cfg = getattr(model_def, "evaluation", None) if model_def is not None else None
     declared = evaluation_cfg.get("gates_benchmark") if isinstance(evaluation_cfg, dict) else None
     population_message = None
@@ -1076,6 +1140,8 @@ def run_evaluation(
         "split_sha256": split_sha256,
         "environment": environment,
     }
+    if selection is not None:
+        extras.update(selection)
     if limit is not None and limit > 0:
         extras["limit"] = int(limit)
     if overrides:
@@ -1128,6 +1194,7 @@ def run_evaluation(
                 "split": split,
                 "split_path": str(split_path),
                 "split_sha256": split_sha256,
+                "where": dict(where) if where else None,
                 "report": out_path.name,
                 "limit": int(limit) if limit is not None and limit > 0 else None,
             },

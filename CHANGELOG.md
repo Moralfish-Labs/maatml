@@ -8,6 +8,18 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Added
+
+- `maatml evaluate --where FIELD=VALUE` (repeatable) reads only the split's rows
+  whose fields equal every value, such as `--where view=request_free`, so a
+  gate can read the one view of a validation split that matches the frame its
+  floors were set on. The report is named for the filter
+  (`<run>.val.view-request_free.json`) and never overwrites the whole split's;
+  `extras.split_sha256` and the prediction cache hash the selected rows as
+  their own population, with the filter, the file's hash and its row count
+  recorded beside them. Refused on the test split and with `--blind`, which are
+  read whole.
+
 ## [0.21.2] - 2026-12-01
 
 ### Fixed

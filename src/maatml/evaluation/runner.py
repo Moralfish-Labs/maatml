@@ -66,6 +66,7 @@ def evaluate_model(
     label: Optional[str] = None,
     overrides: Optional[dict[str, Any]] = None,
     batch_size: Optional[int] = None,
+    where: Optional[dict[str, str]] = None,
 ) -> tuple["Report", Path]:
     """Evaluate a checkpoint of ``model_def`` and write report.{json,md}.
 
@@ -82,6 +83,10 @@ def evaluate_model(
     with ``gate`` or ``blind``: a measurement under an override is never
     gate evidence. ``batch_size`` falls back to ``evaluation.batch_size``
     (default 1) and only takes effect on a predictor with ``predict_batch``.
+    ``where`` evaluates only the split's rows whose fields equal every given
+    value; the report is named for the filter, records it, and hashes the
+    selected rows as its population. It is refused on the test split and with
+    ``blind``, which are read whole.
     """
     from ..runs import (
         evidence_fingerprint,
@@ -109,6 +114,17 @@ def evaluate_model(
             "an override is not gate evidence, so --set cannot be combined with --gate "
             "or --blind"
         )
+    if where:
+        if blind:
+            raise GateConfigError(
+                "--where selects rows of a prepared split; a blind population is spent "
+                "whole, so --where cannot be combined with --blind"
+            )
+        if split == "test":
+            raise GateConfigError(
+                "--where selects rows of a prepared split; the test split is read whole, "
+                "so a gate pass on it never comes from a subset"
+            )
     predictor = evaluation.get("predictor")
     validator = evaluation.get("validator")
     metrics = evaluation.get("metrics")
@@ -205,8 +221,12 @@ def evaluate_model(
 
     target_dir = Path(out_dir) if out_dir is not None else model_def.eval_dir
     target_dir.mkdir(parents=True, exist_ok=True)
-    # A val report is named for its split so it never overwrites the test one.
-    out_path = target_dir / f"{report_name(label or run_id, split)}.json"
+    # A val report is named for its split so it never overwrites the test one,
+    # and a filtered report for its filter so it never overwrites the whole split's.
+    name_split = split
+    if where:
+        name_split = ".".join([split, *(f"{key}-{value}" for key, value in where.items())])
+    out_path = target_dir / f"{report_name(label or run_id, name_split)}.json"
     budget = (
         max_input_tokens if max_input_tokens is not None else model_def.packaging.max_input_tokens
     )
@@ -234,6 +254,7 @@ def evaluate_model(
         rows_path=rows_path,
         overrides=overrides,
         batch_size=batch_size,
+        where=where,
     )
     write_markdown_summary(report, out_path.with_suffix(".md"))
 

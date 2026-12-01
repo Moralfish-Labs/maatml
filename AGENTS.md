@@ -40,7 +40,7 @@ mypy src/maatml --ignore-missing-imports
 .venv/bin/maatml prepare  examples/<name>/
 .venv/bin/maatml train    examples/<name>/ [--smoke] [--device mps|cpu|cuda] [--seed N] [--seeds N] [--limit N] [--resume auto|PATH] [--progress-file PATH] [--set training.learning_rate=1e-4]
 .venv/bin/maatml sweep    examples/<name>/ --param training.learning_rate=1e-4,3e-4 --param training.lora.r=8,16 [--metric eval_loss] [--smoke] [--max-trials N]
-.venv/bin/maatml evaluate examples/<name>/ [--checkpoint X] [--split test|val] [--gate] [--cache] [--out DIR] [--batch-size N] [--strict-population]
+.venv/bin/maatml evaluate examples/<name>/ [--checkpoint X] [--split test|val] [--gate] [--cache] [--out DIR] [--batch-size N] [--strict-population] [--where FIELD=VALUE]
 .venv/bin/maatml export   examples/<name>/ [--checkpoint X] [--format safetensors|gguf|mlx|adapter|onnx] [--out PATH] [--parity]
 .venv/bin/maatml compile  <export-dir> --target NAME --out DIR [--option K=V] [--require-gated]
 .venv/bin/maatml verify   examples/<name>/output/export/<run_id>
