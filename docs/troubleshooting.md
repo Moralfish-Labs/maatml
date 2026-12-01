@@ -22,7 +22,7 @@ readable findings; warnings alone do not fail the command.
 | `maatml verify` reports `unlisted file` | A file exists inside the export directory without a `manifest.json` entry. Remove stray files or record intentional out-of-band artifacts with `maatml manifest amend`. |
 | `served_http` / `serve_parity` refuses server identity | Check that the running server's `/props` `model_path` and `build_info` match `extensions.serve_parity` and that `<export_dir>/manifest.json` carries passing non-smoke `gate_evidence`. |
 | `maatml snapshot` refused on Windows | Live snapshots require POSIX `fcntl` writer locks and are supported on macOS and Linux. |
-| `Unknown ... plugin` | Check `plugins:` paths relative to the model folder and `maatml plugins` import failures. Install the plugin's dependencies in the same environment. |
+| `Unknown ... plugin` | Check `plugins:` paths relative to the model folder and `maatml plugins` import failures. Install the plugin's dependencies in the same environment, or declare them under `plugin_packages:` and run `maatml packages`. |
 | Missing image files | Generate the vision or VLM corpus with its `scripts/build_seeds.py`; image assets are not tracked. |
 | Empty split or group warning | Inspect `dataset.group_by`, group sizes, pins and isolation. A fallback to row splitting loses group-level protection. |
 | QLoRA rejected on CPU or MPS | Quantized training loads require CUDA and the `[ml,cuda]` extras. |

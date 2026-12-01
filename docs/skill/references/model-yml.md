@@ -31,7 +31,17 @@ version: 0.1.0
 description: "One line. It reaches the export manifest."
 base_model: Qwen/Qwen3-4B
 plugins: [./triage_plugin]        # folder-local registrations, loaded before any stage
+plugin_packages:                  # optional: packages the plugins import that MaatML does not ship
+  requirements: triage_plugin/requirements.txt
+  overrides: triage_plugin/overrides.txt   # optional uv overrides file
+  excludes: [gradio]                       # optional: pulled in, never imported
 ```
+
+`maatml packages <dir>` installs `plugin_packages` with uv into
+`output/plugin-packages/`, leaving out every package the running MaatML
+environment already has, and every command appends that folder to `sys.path`
+before the plugins load. It skips the install while the requirements and the
+Python version are unchanged.
 
 `version` is not decoration: the export manifest carries it, and a release
 decision reads it.

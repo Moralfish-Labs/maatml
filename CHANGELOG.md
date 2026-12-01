@@ -8,6 +8,17 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Added
+
+- `plugin_packages:` in `model.yml` names a requirements file (with optional
+  `overrides` and `excludes`) for packages a folder's plugins import that
+  MaatML does not ship. `maatml packages <model-dir>` installs them with uv
+  into `output/plugin-packages/`, leaving out every package MaatML's own
+  environment already has, and loading the model appends that folder to
+  `sys.path`. The environment is never written, so a shared or read-only
+  MaatML install serves plugins that need other packages. `maatml validate`
+  reports a missing requirements file.
+
 ## [0.20.2] - 2026-11-24
 
 ### Fixed

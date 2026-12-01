@@ -37,6 +37,21 @@ _PATH_KEYS = frozenset(
 )
 
 
+class PluginPackagesSpec(BaseModel):
+    """Packages a model folder's plugins import that MaatML does not ship.
+
+    ``maatml packages`` installs them into ``output/plugin-packages/``. Paths
+    resolve relative to the model folder; ``excludes`` names packages the
+    requirements pull in that the plugins never import.
+    """
+
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+    requirements: str
+    overrides: Optional[str] = None
+    excludes: list[str] = Field(default_factory=list)
+
+
 class PackagingSpec(BaseModel):
     """Packaging knobs from ``model.yml``'s ``packaging:`` section.
 
@@ -88,6 +103,7 @@ class ModelDefinition(BaseModel):
     distill: dict[str, Any] = Field(default_factory=dict)
     packaging: PackagingSpec = Field(default_factory=PackagingSpec)
     plugins: list[str] = Field(default_factory=list)
+    plugin_packages: Optional[PluginPackagesSpec] = None
     extensions: dict[str, Any] = Field(default_factory=dict)
 
     # ----- Filled in by load_model_def, not present in YAML -----
@@ -183,6 +199,11 @@ class ModelDefinition(BaseModel):
                     path = self.resolve(source)
                     if not path.exists():
                         missing.append(f"{section_name}.sources:{source!r} -> {path}")
+        if self.plugin_packages is not None:
+            for key in ("requirements", "overrides"):
+                val = getattr(self.plugin_packages, key)
+                if val is not None and not self.resolve(val).is_file():
+                    missing.append(f"plugin_packages.{key}={val!r} -> {self.resolve(val)}")
         if missing:
             raise FileNotFoundError(
                 "ModelDefinition path check failed for "
@@ -232,6 +253,10 @@ def load_model_def(model_dir: str | Path, *, load_plugins: bool = True) -> Model
     object.__setattr__(md, "model_dir", model_dir)
 
     # Load any folder-local / module plugins declared in model.yml.
+    if load_plugins:
+        from .plugin_packages import activate
+
+        activate(md)
     if load_plugins and md.plugins:
         from .registry import load_model_plugins
 

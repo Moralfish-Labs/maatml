@@ -52,6 +52,27 @@ JSON Schema document and every shipped validator calls `jsonschema.validate`, so
 the documented validator shape works without a second install step. Core itself
 does not import it.
 
+### Packages a plugin needs
+
+When a plugin imports packages MaatML does not ship, declare them in
+`model.yml` rather than installing them into MaatML's environment:
+
+```yaml
+plugin_packages:
+  requirements: triage_plugin/requirements.txt
+  overrides: triage_plugin/overrides.txt   # optional
+  excludes: [gradio]                       # optional
+```
+
+`maatml packages <model-dir>` has uv install them into
+`output/plugin-packages/` for the running Python. Every package the environment
+already has is left out of the resolution, so the plugin imports MaatML's own
+torch, transformers and numpy, and a requirement that pins another version of
+one of them is ignored. `excludes` leaves out packages the requirements pull in
+that the plugin never imports. The folder is appended to `sys.path` whenever the
+model loads, and `maatml packages` does nothing while the requirements and the
+Python version are unchanged. The command needs `uv` on `PATH`.
+
 > **Trust boundary.** These imports run arbitrary Python at load time. Because
 > every command reads `model.yml`, even `maatml validate` and `maatml plan`
 > execute a folder's plugins. Only point maatml at model folders you trust, or

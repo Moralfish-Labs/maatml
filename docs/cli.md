@@ -16,6 +16,7 @@ file resolve relative to the model folder. Replace placeholders such as
 | `maatml validate MODEL` | Validate configuration, declared paths and registrations; `--no-plugins` avoids plugin imports. |
 | `maatml audit MODEL` | Inspect environment and model health; `--json` emits structured results. |
 | `maatml plugins` | List discovered registrations and unavailable plugins. |
+| `maatml packages <dir> [--force]` | Install the folder's `plugin_packages` into `output/plugin-packages/` with uv. |
 | `maatml plan MODEL` | Show freshness decisions without running lifecycle stages. |
 
 ## Lifecycle

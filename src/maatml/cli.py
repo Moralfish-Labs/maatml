@@ -1587,6 +1587,36 @@ def cmd_validate(
     console.print(f"[green]OK[/] {md.identity} ({md.architecture})")
 
 
+@app.command("packages")
+def cmd_packages(
+    model_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    force: bool = typer.Option(
+        False, "--force", help="Install again even when the requirements have not changed."
+    ),
+) -> None:
+    """Install the model folder's plugin_packages into output/plugin-packages/ with uv.
+
+    Packages MaatML's own environment already has are left out, so the
+    environment's versions are the ones the plugins import.
+    """
+    from .plugin_packages import PluginPackagesError, install, packages_dir
+
+    md = load_model_def(model_dir, load_plugins=False)
+    try:
+        record = install(md, force=force)
+    except PluginPackagesError as exc:
+        console.print(f"[red]error[/] {exc}")
+        raise typer.Exit(code=1) from exc
+    state = "up to date" if record["skipped"] else "installed"
+    console.print(
+        f"[green]{state}[/] {len(record['installed'])} package(s) in "
+        f"{packages_dir(md)} for Python {record['python']} "
+        f"({len(record['excluded'])} left to the environment)"
+    )
+    for line in record["installed"]:
+        console.print(f"  {line}")
+
+
 def _print_pipeline_plan(md, plans) -> None:
     """Per-step fresh/stale table with the reason a step is stale."""
     from rich.table import Table

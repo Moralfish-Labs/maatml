@@ -53,6 +53,7 @@ mypy src/maatml --ignore-missing-imports
 .venv/bin/maatml runs     examples/<name>/ [--compare] [--metric K] [--limit N] [--pack RUN] [--adopt BUNDLE]
 .venv/bin/maatml audit    [examples/<name>/] [--json]
 .venv/bin/maatml plugins
+.venv/bin/maatml packages examples/<name>/ [--force]   # plugin_packages into output/plugin-packages/
 .venv/bin/maatml rollout ~/models/my-policy --env line_world --tasks '{"count": 50, "seed": 1}' --label
 # Global: maatml --debug <command> prints tracebacks for user errors
 # (missing file, unparseable model.yml, unknown plugin), which otherwise
