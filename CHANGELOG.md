@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-01
+
 ### Added
 
 - `maatml packages --python-version 3.12 --python-platform x86_64-manylinux_2_28`
