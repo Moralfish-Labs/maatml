@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-01
+
 ### Added
 
 - `plugin_packages:` in `model.yml` names a requirements file (with optional
