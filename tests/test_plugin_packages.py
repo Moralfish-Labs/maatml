@@ -185,3 +185,31 @@ def test_packages_for_another_platform_stay_off_the_path(
     monkeypatch.setattr(plugin_packages, "_host_platform", lambda: "arm64-darwin")
     load_model_def(model)
     assert str(plugin_packages.packages_dir(md)) not in sys.path
+
+
+def test_a_cross_install_leaves_out_only_what_maatml_brings(
+    model: Path, fake_uv: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The target host has MaatML's own dependency tree, not whatever else this machine holds.
+    monkeypatch.setattr(plugin_packages, "_environment_packages", lambda: {"torch", "cffi"})
+    monkeypatch.setattr(plugin_packages, "_maatml_packages", lambda: {"maatml", "torch"})
+    md = load_model_def(model, load_plugins=False)
+    record = plugin_packages.install(
+        md, python_version="3.12", python_platform="x86_64-manylinux_2_28"
+    )
+    assert record["excluded"] == ["gradio", "maatml", "torch"]
+    assert "cffi" not in record["excluded"]
+
+
+def test_a_local_install_still_leaves_out_everything_installed_here(
+    model: Path, fake_uv: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin_packages, "_environment_packages", lambda: {"torch", "cffi"})
+    md = load_model_def(model, load_plugins=False)
+    assert plugin_packages.install(md)["excluded"] == ["cffi", "gradio", "torch"]
+
+
+def test_maatml_packages_follow_its_requirements() -> None:
+    found = plugin_packages._maatml_packages()
+    assert {"maatml", "pydantic", "pyyaml", "typer"} <= found
+    assert found <= plugin_packages._environment_packages()

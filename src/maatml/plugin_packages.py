@@ -48,6 +48,41 @@ def _environment_packages() -> set[str]:
     return {_normalize(name) for name in names}
 
 
+def _maatml_packages() -> set[str]:
+    """MaatML and the installed packages its requirements reach, with the extras installed here.
+
+    Another host running the same MaatML extras has these; anything else this
+    environment holds came from elsewhere and may be missing there.
+    """
+    try:
+        from packaging.requirements import Requirement
+    except ImportError:
+        return _environment_packages()
+    installed = {
+        _normalize(dist.metadata["Name"]): dist
+        for dist in metadata.distributions()
+        if dist.metadata["Name"]
+    }
+    found: set[str] = set()
+    pending: list[tuple[str, frozenset[str], bool]] = [("maatml", frozenset(), True)]
+    while pending:
+        name, extras, root = pending.pop()
+        if name in found or name not in installed:
+            continue
+        found.add(name)
+        for line in installed[name].requires or []:
+            req = Requirement(line)
+            child = _normalize(req.name)
+            if req.marker is not None:
+                envs = [{"extra": extra} for extra in (*extras, "")]
+                # The root's own extras count when their packages are installed.
+                root_extra = root and child in installed and "extra" in str(req.marker)
+                if not root_extra and not any(req.marker.evaluate(env) for env in envs):
+                    continue
+            pending.append((child, frozenset(req.extras), False))
+    return found
+
+
 def _sha256(paths: list[Path]) -> str:
     digest = hashlib.sha256()
     for path in paths:
@@ -123,7 +158,10 @@ def install(
         if path is not None and not path.is_file():
             raise PluginPackagesError(f"plugin_packages file not found: {path}")
     sources = [requirements] + ([overrides] if overrides else [])
-    excluded = sorted(_environment_packages() | {_normalize(name) for name in spec.excludes})
+    # For another host, only MaatML's own tree is sure to be there.
+    cross = python_version is not None or python_platform is not None
+    provided = _maatml_packages() if cross else _environment_packages()
+    excluded = sorted(provided | {_normalize(name) for name in spec.excludes})
     requirements_sha = _sha256(sources)
     python = python_version or _python()
     platform_name = python_platform or _host_platform()

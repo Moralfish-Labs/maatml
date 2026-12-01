@@ -8,6 +8,14 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `maatml packages` with `--python-version` or `--python-platform` leaves out
+  only MaatML and the packages its requirements reach, not everything the
+  local environment holds. A package another tool put in the local environment
+  (such as `cffi`, which `soundfile` needs) is now shipped, so the target host
+  no longer misses it.
+
 ## [0.21.1] - 2026-12-01
 
 ### Added
