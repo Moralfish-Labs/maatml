@@ -73,6 +73,16 @@ that the plugin never imports. The folder is appended to `sys.path` whenever the
 model loads, and `maatml packages` does nothing while the requirements and the
 Python version are unchanged. The command needs `uv` on `PATH`.
 
+To install on one machine for another, pass the target:
+`maatml packages <model-dir> --python-version 3.12 --python-platform
+x86_64-manylinux_2_28`. The folder then carries packages built for that host,
+and the host's own `maatml packages` finds them and does nothing, which is how
+a model folder reaches a server whose steps may not run uv (a shared Neyru
+WorkServer forbids the symlinks uv's cache needs). Packages are left out by
+what this machine's MaatML environment has, so install them from the same
+MaatML extras the target runs. Loading the model on a host the packages were
+not built for leaves them off `sys.path`.
+
 > **Trust boundary.** These imports run arbitrary Python at load time. Because
 > every command reads `model.yml`, even `maatml validate` and `maatml plan`
 > execute a folder's plugins. Only point maatml at model folders you trust, or

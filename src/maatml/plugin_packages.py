@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 import re
 import shutil
 import subprocess
@@ -59,6 +60,30 @@ def _python() -> str:
     return f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
+def _platform_key(name: str) -> str:
+    """``arch-os`` of a uv platform tag or a host; ``x86_64-manylinux_2_28`` is x86_64-linux."""
+    arch, _, rest = name.lower().partition("-")
+    arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(arch, arch)
+    for system, words in (
+        ("linux", ("linux",)),
+        ("darwin", ("darwin", "macos")),
+        ("windows", ("windows", "win32")),
+    ):
+        if any(word in rest for word in words):
+            return f"{arch}-{system}"
+    return f"{arch}-{rest}"
+
+
+def _host_platform() -> str:
+    return f"{platform.machine()}-{sys.platform}"
+
+
+def _stamp_fits(stamp: dict[str, Any], python: str, platform_name: str) -> bool:
+    return stamp.get("python") == python and _platform_key(
+        str(stamp.get("platform") or "")
+    ) == _platform_key(platform_name)
+
+
 def _read_stamp(target: Path) -> dict[str, Any] | None:
     try:
         stamp = json.loads((target / STAMP).read_text(encoding="utf-8"))
@@ -75,9 +100,17 @@ def _installed(target: Path) -> list[str]:
     return found
 
 
-def install(md: ModelDefinition, *, force: bool = False) -> dict[str, Any]:
+def install(
+    md: ModelDefinition,
+    *,
+    force: bool = False,
+    python_version: str | None = None,
+    python_platform: str | None = None,
+) -> dict[str, Any]:
     """Install the declared plugin packages; skipped when the stamp already matches.
 
+    ``python_version`` and ``python_platform`` install for another host, such as a
+    Linux server that will receive the model folder; they default to this one.
     A new copy is built beside the old one and swapped in only when uv succeeds,
     so a failed install leaves the packages that were there.
     """
@@ -89,22 +122,23 @@ def install(md: ModelDefinition, *, force: bool = False) -> dict[str, Any]:
     for path in (requirements, overrides):
         if path is not None and not path.is_file():
             raise PluginPackagesError(f"plugin_packages file not found: {path}")
-    uv = shutil.which("uv")
-    if uv is None:
-        raise PluginPackagesError("uv is needed to install plugin packages and is not on PATH")
-
     sources = [requirements] + ([overrides] if overrides else [])
     excluded = sorted(_environment_packages() | {_normalize(name) for name in spec.excludes})
     requirements_sha = _sha256(sources)
+    python = python_version or _python()
+    platform_name = python_platform or _host_platform()
     target = packages_dir(md)
     stamp = _read_stamp(target)
     if (
         not force
         and stamp is not None
         and stamp.get("requirements_sha256") == requirements_sha
-        and stamp.get("python") == _python()
+        and _stamp_fits(stamp, python, platform_name)
     ):
         return {**stamp, "skipped": True}
+    uv = shutil.which("uv")
+    if uv is None:
+        raise PluginPackagesError("uv is needed to install plugin packages and is not on PATH")
 
     staging = md.output_dir / f".{PACKAGES_DIR}.new"
     excludes_file = md.output_dir / f".{PACKAGES_DIR}.excludes.txt"
@@ -116,6 +150,10 @@ def install(md: ModelDefinition, *, force: bool = False) -> dict[str, Any]:
     argv += ["--cache-dir", str(cache), "-r", str(requirements), "--excludes", str(excludes_file)]
     if overrides is not None:
         argv += ["--overrides", str(overrides)]
+    if python_version:
+        argv += ["--python-version", python_version]
+    if python_platform:
+        argv += ["--python-platform", python_platform]
     try:
         result = subprocess.run(argv, check=False)
     finally:
@@ -129,7 +167,8 @@ def install(md: ModelDefinition, *, force: bool = False) -> dict[str, Any]:
         "kind": STAMP_KIND,
         "requirements": [str(path.relative_to(md.model_dir)) for path in sources],
         "requirements_sha256": requirements_sha,
-        "python": _python(),
+        "python": python,
+        "platform": platform_name,
         "excluded": excluded,
         "installed": _installed(staging),
     }
@@ -140,12 +179,15 @@ def install(md: ModelDefinition, *, force: bool = False) -> dict[str, Any]:
 
 
 def activate(md: ModelDefinition) -> None:
-    """Append the installed plugin packages to ``sys.path``, warning when they are stale."""
+    """Append the installed plugin packages to ``sys.path``, warning when they are stale.
+
+    Packages installed for another Python or platform are left off the path.
+    """
     if md.plugin_packages is None:
         return
     target = packages_dir(md)
     stamp = _read_stamp(target)
-    if stamp is None:
+    if stamp is None or not _stamp_fits(stamp, _python(), _host_platform()):
         return
     spec = md.plugin_packages
     sources = [md.resolve(spec.requirements)]

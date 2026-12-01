@@ -8,6 +8,16 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Added
+
+- `maatml packages --python-version 3.12 --python-platform x86_64-manylinux_2_28`
+  installs a folder's plugin packages for another host, so they can travel with
+  the folder to a server whose steps cannot run uv themselves (on a shared Neyru
+  WorkServer, confined steps may not create the symlinks uv's cache uses). The
+  stamp records the target Python and platform; the receiving host's
+  `maatml packages` skips the install when they match it, and loading a model
+  leaves packages built for another Python or platform off `sys.path`.
+
 ## [0.21.0] - 2026-12-01
 
 ### Added

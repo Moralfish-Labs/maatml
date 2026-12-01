@@ -152,3 +152,36 @@ def test_validate_names_a_missing_requirements_file(model: Path) -> None:
     (model / "plugin" / "overrides.txt").unlink()
     errors = validate_model_dir(model, load_plugins=False)
     assert any("plugin_packages.overrides" in err for err in errors)
+
+
+def test_install_for_another_host_passes_the_target_to_uv(
+    model: Path, fake_uv: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    md = load_model_def(model, load_plugins=False)
+    record = plugin_packages.install(
+        md, python_version="3.12", python_platform="x86_64-manylinux_2_28"
+    )
+    argv = fake_uv[0]
+    assert argv[argv.index("--python-version") + 1] == "3.12"
+    assert argv[argv.index("--python-platform") + 1] == "x86_64-manylinux_2_28"
+    assert record["python"] == "3.12" and record["platform"] == "x86_64-manylinux_2_28"
+
+    # The Linux server's own `maatml packages` finds the shipped copy and does nothing.
+    monkeypatch.setattr(plugin_packages, "_python", lambda: "3.12")
+    monkeypatch.setattr(plugin_packages, "_host_platform", lambda: "x86_64-linux")
+    monkeypatch.setattr(plugin_packages.shutil, "which", lambda name: None)
+    assert plugin_packages.install(md)["skipped"] is True
+    load_model_def(model)
+    assert sys.path[-1] == str(plugin_packages.packages_dir(md))
+
+
+def test_packages_for_another_platform_stay_off_the_path(
+    model: Path, fake_uv: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    md = load_model_def(model, load_plugins=False)
+    plugin_packages.install(md, python_version="3.12", python_platform="x86_64-manylinux_2_28")
+    monkeypatch.setattr(plugin_packages, "_host_platform", lambda: "arm64-darwin")
+    load_model_def(model)
+    assert str(plugin_packages.packages_dir(md)) not in sys.path

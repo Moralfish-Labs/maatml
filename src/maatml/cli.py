@@ -1593,6 +1593,14 @@ def cmd_packages(
     force: bool = typer.Option(
         False, "--force", help="Install again even when the requirements have not changed."
     ),
+    python_version: Optional[str] = typer.Option(
+        None, "--python-version", help="Install for this Python (e.g. 3.12) instead of this one."
+    ),
+    python_platform: Optional[str] = typer.Option(
+        None,
+        "--python-platform",
+        help="Install for this uv platform (e.g. x86_64-manylinux_2_28) instead of this host.",
+    ),
 ) -> None:
     """Install the model folder's plugin_packages into output/plugin-packages/ with uv.
 
@@ -1603,14 +1611,17 @@ def cmd_packages(
 
     md = load_model_def(model_dir, load_plugins=False)
     try:
-        record = install(md, force=force)
+        record = install(
+            md, force=force, python_version=python_version, python_platform=python_platform
+        )
     except PluginPackagesError as exc:
         console.print(f"[red]error[/] {exc}")
         raise typer.Exit(code=1) from exc
     state = "up to date" if record["skipped"] else "installed"
+    host = record.get("platform") or "this host"
     console.print(
         f"[green]{state}[/] {len(record['installed'])} package(s) in "
-        f"{packages_dir(md)} for Python {record['python']} "
+        f"{packages_dir(md)} for Python {record['python']} on {host} "
         f"({len(record['excluded'])} left to the environment)"
     )
     for line in record["installed"]:

@@ -41,7 +41,8 @@ plugin_packages:                  # optional: packages the plugins import that M
 `output/plugin-packages/`, leaving out every package the running MaatML
 environment already has, and every command appends that folder to `sys.path`
 before the plugins load. It skips the install while the requirements and the
-Python version are unchanged.
+Python version are unchanged. `--python-version` and `--python-platform` install
+for another host, which then skips its own install and loads them.
 
 `version` is not decoration: the export manifest carries it, and a release
 decision reads it.
