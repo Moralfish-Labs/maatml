@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-01
+
 ### Added
 
 - `maatml evaluate --where FIELD=VALUE` (repeatable) reads only the split's rows
