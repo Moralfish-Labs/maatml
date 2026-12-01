@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-01
+
 ### Fixed
 
 - `maatml packages` with `--python-version` or `--python-platform` leaves out

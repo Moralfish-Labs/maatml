@@ -23,7 +23,7 @@ Source: [github.com/Moralfish-Labs/maatml](https://github.com/Moralfish-Labs/maa
 
 ## Implementation and release status
 
-The package version is **0.21.1**. It installs a model folder's plugin packages
+The package version is **0.21.2**. It installs a model folder's plugin packages
 beside the folder (`plugin_packages:` and `maatml packages`), also for another
 host; 0.20.2 leaves
 runtime-only training keys out of the recipe fingerprint, 0.20.1 resumes a run restored on another host, and
