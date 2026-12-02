@@ -53,7 +53,9 @@ accepts. Fails closed when no validator is configured unless you pass
 `--allow-ungated`. See [the lifecycle](lifecycle.md) for the gating contract.
 
 `--target` counts new rows: a candidate already in the output file (when
-appending) is a duplicate, not validated and not counted. About once a minute
+appending) is a duplicate, not validated and not counted. A generator with a
+finite pool ends the run when it runs out, and the card records
+`generator_exhausted: True`. About once a minute
 the run prints how far it is and how long it has left, from its own tries:
 
 ```text

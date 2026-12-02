@@ -151,3 +151,28 @@ def test_progress_is_reported_after_every_try() -> None:
         on_progress=lambda tries, accepted, rejected: seen.append((tries, accepted, rejected)),
     )
     assert seen == [(1, 0, 0), (2, 1, 0), (3, 1, 1), (4, 2, 1)]
+
+
+def test_an_exhausted_generator_ends_the_loop_without_a_reject() -> None:
+    from maatml.data.gated import GeneratorExhausted
+
+    rows = iter([{"v": 1}, {"v": 2}])
+    seen = []
+
+    def generate():
+        row = next(rows, None)
+        if row is None:
+            raise GeneratorExhausted
+        return row
+
+    accepted, rejected = build_gated_corpus(
+        generate_fn=generate,
+        validate_fn=lambda r: True,
+        target_n=10,
+        max_attempts=100,
+        on_progress=lambda tries, accepted, rejected: seen.append(tries),
+    )
+    assert accepted == [{"v": 1}, {"v": 2}]
+    assert rejected == []
+    # The try that found nothing left is not a try.
+    assert seen == [1, 2]

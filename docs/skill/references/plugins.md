@@ -239,6 +239,11 @@ When a candidate is expensive (a teacher call, a rendering), declare
 the rows already in the output and, on `--resume`, the ones the stopped run
 rejected. `**kwargs` alone does not opt in.
 
+A finite generator raises `maatml.data.gated.GeneratorExhausted` when its pool
+runs out, so the run ends there instead of trying until the attempts cap, and
+sets `generate_fn.remaining = lambda: <candidates left>` so the time left is
+true.
+
 ## Exporters, compilers, servers
 
 ```python

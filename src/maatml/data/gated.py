@@ -17,6 +17,15 @@ class GenerationAbort(RuntimeError):
     """
 
 
+class GeneratorExhausted(Exception):
+    """A generator has no candidates left.
+
+    Raised by ``generate_fn`` when a finite pool runs out, so the loop ends
+    there as a finished run instead of asking for candidates that will never
+    come until the attempts cap. It is not counted as a try or a reject.
+    """
+
+
 def build_gated_corpus(
     *,
     generate_fn: GenerateFn,
@@ -39,7 +48,8 @@ def build_gated_corpus(
     judged, so a caller can keep them on disk while the loop runs. A
     candidate ``is_duplicate`` reports as already held is neither validated
     nor counted toward ``target_n``. ``on_progress`` receives
-    ``(tries, accepted, rejected)`` after every try.
+    ``(tries, accepted, rejected)`` after every try. A ``generate_fn`` that
+    raises :class:`GeneratorExhausted` ends the loop.
 
     Returns ``(accepted, rejected)``.
     """
@@ -57,8 +67,11 @@ def build_gated_corpus(
             on_reject(row, exc)
 
     while len(accepted) < target_n and attempts < attempts_cap:
+        try:
+            _try_one(generate_fn, validate_fn, is_duplicate, on_accept, accepted, _reject)
+        except GeneratorExhausted:
+            break
         attempts += 1
-        _try_one(generate_fn, validate_fn, is_duplicate, on_accept, accepted, _reject)
         if on_progress is not None:
             on_progress(attempts, len(accepted), len(rejected))
 
@@ -76,7 +89,7 @@ def _try_one(
     """Generate one candidate and judge it."""
     try:
         row = generate_fn()
-    except GenerationAbort:
+    except (GenerationAbort, GeneratorExhausted):
         raise
     except Exception as exc:  # noqa: BLE001  treat generate errors as rejects
         reject({"error": str(exc), "_generate_failed": True}, exc)

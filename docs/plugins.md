@@ -140,6 +140,21 @@ is recorded as a rejected row. Raise `maatml.data.gated.GenerationAbort` to
 stop the run immediately (the teacher client does this after five consecutive
 request failures); the rows accepted so far stay on disk for `--resume`.
 
+A generator with a finite pool raises `maatml.data.gated.GeneratorExhausted`
+when it runs out: the run ends there as a finished run (the card records
+`generator_exhausted: True`) instead of asking for candidates until the
+attempts cap. Give the function a `remaining()` attribute returning how many
+candidates it has left, and the progress line's time left counts only those:
+
+```python
+def generate_fn():
+    if not pool:
+        raise GeneratorExhausted
+    return make_row(pool.pop())
+
+generate_fn.remaining = lambda: len(pool)
+```
+
 A generator whose candidates are expensive can skip the ones already judged.
 Declare either keyword and datagen passes it (`**kwargs` alone does not opt
 in):

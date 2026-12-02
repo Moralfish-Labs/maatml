@@ -16,7 +16,7 @@ from rich.console import Console
 from ..config import ModelDefinition, get_dataset_cfg
 from ..registry import GENERATORS, VALIDATORS
 from ..utils.io import iter_jsonl, write_jsonl_atomic
-from .gated import GenerationAbort, build_gated_corpus
+from .gated import GenerationAbort, GeneratorExhausted, build_gated_corpus
 from .ingest import _row_id
 from .teacher import TeacherClient
 
@@ -200,10 +200,12 @@ class _Progress:
         resumed: int,
         interval_s: float,
         clock: Callable[[], float],
+        remaining: Optional[Callable[[], int]] = None,
     ) -> None:
         self.target = target
         self.cap = cap
         self.resumed = resumed
+        self.remaining = remaining
         self.interval_s = interval_s
         self.clock = clock
         self.start = clock()
@@ -230,6 +232,9 @@ class _Progress:
         need = self.target - accepted
         if not final and need > 0:
             tries_left = max(self.cap - tries, 0)
+            if self.remaining is not None:
+                # A finite generator says how many candidates it has left.
+                tries_left = min(tries_left, max(int(self.remaining()), 0))
             new = accepted - self.resumed
             if new > 0:
                 tries_left = min(tries_left, math.ceil(need * tries / new))
@@ -367,6 +372,17 @@ def run_datagen(
             known["rejected_ids"] = rejected_ids
         generate_fn = factory(model_def, seed=seed, **known)
 
+    remaining_fn = getattr(generate_fn, "remaining", None)
+    exhausted = {"value": False}
+    source_fn = generate_fn
+
+    def _generate() -> Optional[dict[str, Any]]:
+        try:
+            return source_fn()
+        except GeneratorExhausted:
+            exhausted["value"] = True
+            raise
+
     remaining = max(target - len(kept), 0)
     cap = max_attempts if max_attempts is not None else max(remaining * 20, 1)
     progress = _Progress(
@@ -375,6 +391,7 @@ def run_datagen(
         resumed=len(kept),
         interval_s=progress_interval_s,
         clock=clock,
+        remaining=remaining_fn if callable(remaining_fn) else None,
     )
     counts = {"tries": 0, "duplicates": duplicates, "rejected": len(dropped)}
 
@@ -408,7 +425,7 @@ def run_datagen(
 
         try:
             accepted, _ = build_gated_corpus(
-                generate_fn=generate_fn,
+                generate_fn=_generate,
                 validate_fn=validate_fn,
                 target_n=remaining,
                 max_attempts=cap,
@@ -483,6 +500,7 @@ def run_datagen(
         teacher_stats=teacher_stats if use_teacher else None,
         tries=counts["tries"],
         resumed=len(kept),
+        exhausted=exhausted["value"],
     )
 
     return {
@@ -494,6 +512,7 @@ def run_datagen(
         "rejected": counts["rejected"],
         "duplicates": counts["duplicates"],
         "tries": counts["tries"],
+        "exhausted": exhausted["value"],
         "teacher_failures": teacher_stats["failures"] if use_teacher else 0,
         "seed_written": seed_written,
         "protected_existing": protected_existing,
@@ -520,6 +539,7 @@ def _write_datagen_card(
     resumed: int = 0,
     stopped: Optional[str] = None,
     partial: Optional[Path] = None,
+    exhausted: bool = False,
 ) -> Path:
     """Write a provenance card next to the seed file recording gate status."""
     status = "GATED" if gated else "UNGATED"
@@ -533,6 +553,7 @@ def _write_datagen_card(
         f"- tries: {tries}",
         f"- {'kept' if stopped else 'accepted'}: {accepted}",
         f"- resumed: {resumed}",
+        f"- generator_exhausted: {exhausted}",
         f"- rejected: {rejected}",
         f"- duplicates_skipped: {duplicates}",
         f"- append: {append}",

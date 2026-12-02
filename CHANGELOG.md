@@ -8,6 +8,16 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Added
+
+- A `maatml datagen` generator can raise `maatml.data.gated.GeneratorExhausted`
+  when its pool runs out. The run ends there as a finished run, the card
+  records `generator_exhausted: True`, and the CLI says so. Before, datagen
+  kept asking for candidates until its attempts cap (20 times the target).
+- A generator function can carry a `remaining()` attribute. The progress
+  line's time left then counts only the candidates the generator has left,
+  not the ones the target would need.
+
 ## [0.21.4] - 2026-12-02
 
 ### Added

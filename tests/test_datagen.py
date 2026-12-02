@@ -422,3 +422,58 @@ def test_resume_drops_a_last_row_the_stop_cut_short(tmp_path, monkeypatch):
     assert result["resumed"] == 1
     ids = [r["sample_id"] for r in iter_jsonl(tmp_path / "seeds.jsonl")]
     assert ids == ["s1", "s2", "s3"]
+
+
+# --- a generator that runs out of candidates ---------------------------------
+
+
+def _register_finite_generator(name, count):
+    from maatml.data.gated import GeneratorExhausted
+
+    def _factory(model_def, *, seed=0):
+        state = {"n": 0}
+
+        def _gen():
+            if state["n"] >= count:
+                raise GeneratorExhausted
+            state["n"] += 1
+            n = state["n"]
+            return {"request": f"r{n}", "target": {"x": n}, "sample_id": f"f{n}"}
+
+        _gen.remaining = lambda: count - state["n"]
+        return _gen
+
+    GENERATORS.register(name, _factory, source="test")
+
+
+def test_an_exhausted_generator_finishes_the_run(tmp_path, monkeypatch):
+    _register_finite_generator("finite_gen", 3)
+    monkeypatch.setattr(datagen_mod, "_default_validate_fn", lambda md, **k: lambda r: True)
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="finite_gen")
+    result = run_datagen(md, target=10, append=False)
+
+    # It stops at the last candidate instead of asking 200 times.
+    assert result["tries"] == 3 and result["accepted"] == 3 and result["exhausted"] is True
+    assert [r["sample_id"] for r in iter_jsonl(tmp_path / "seeds.jsonl")] == ["f1", "f2", "f3"]
+    assert not (tmp_path / "seeds.datagen_partial.jsonl").exists()
+    card = (tmp_path / "seeds.datagen_card.md").read_text()
+    assert "run: complete" in card and "generator_exhausted: True" in card
+
+
+def test_time_left_counts_only_the_candidates_the_generator_has(tmp_path, monkeypatch):
+    import io
+
+    from rich.console import Console
+
+    _register_finite_generator("finite_eta_gen", 4)
+    monkeypatch.setattr(datagen_mod, "_default_validate_fn", lambda md, **k: lambda r: True)
+    out = io.StringIO()
+    monkeypatch.setattr(datagen_mod, "console", Console(file=out, width=200, no_color=True))
+    ticks = iter(float(t) for t in range(0, 6000, 60))
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="finite_eta_gen")
+    run_datagen(md, target=10, append=False, clock=lambda: next(ticks))
+
+    first = [line for line in out.getvalue().splitlines() if line.startswith("datagen")][0]
+    # A minute a try with three candidates left: three minutes, not the nine the
+    # target alone would suggest.
+    assert first.endswith("60.0s a try  ~3m left")

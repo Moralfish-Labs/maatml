@@ -1226,6 +1226,10 @@ def cmd_datagen(
             f"[yellow]note[/] teacher request failures: {result['teacher_failures']} "
             f"(see {result['card_path']})"
         )
+    if result["exhausted"]:
+        console.print(
+            f"[yellow]note[/] the generator ran out of candidates after {result['tries']} tries"
+        )
     if result["protected_existing"]:
         console.print("[yellow]note[/] nothing new accepted; existing seed file left unchanged")
 
