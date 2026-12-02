@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-02
+
 ### Added
 
 - `maatml datagen` prints its progress about once a minute: rows accepted of
