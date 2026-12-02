@@ -548,15 +548,19 @@ def _write_datagen_card(
     if stopped:
         lines += [
             "",
-            "The run stopped before its target. Its accepted rows are kept in "
-            f"{partial.name if partial else 'the partial file'}; the output file "
-            "was not changed. Run datagen again with --resume to continue from them.",
+            (
+                "The run stopped before its target. Its accepted rows are kept in "
+                f"{partial.name if partial else 'the partial file'}; the output file "
+                "was not changed. Run datagen again with --resume to continue from them."
+            ),
         ]
     if not gated:
         lines += [
             "",
-            "This corpus was generated WITHOUT a validator (--allow-ungated). "
-            "Rows are not validator-gated; review before training.",
+            (
+                "This corpus was generated WITHOUT a validator (--allow-ungated). "
+                "Rows are not validator-gated; review before training."
+            ),
         ]
     card = dest.with_name(dest.stem + ".datagen_card.md")
     card.write_text("\n".join(lines) + "\n", encoding="utf-8")

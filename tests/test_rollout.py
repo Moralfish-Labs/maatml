@@ -135,8 +135,10 @@ def test_stdio_carrier_matches_the_in_process_environment() -> None:
     server = [
         sys.executable,
         "-c",
-        "from maatml.rollout import serve; from maatml.rollout.example import LineWorld; "
-        "serve(LineWorld())",
+        (
+            "from maatml.rollout import serve; from maatml.rollout.example import LineWorld; "
+            "serve(LineWorld())"
+        ),
     ]
     local = LineWorld()
     tasks = local.tasks({"count": 5, "seed": 9, "slack": 1})

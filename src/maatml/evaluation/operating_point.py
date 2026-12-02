@@ -392,8 +392,10 @@ def write_threshold(model_yml: Path, result: OperatingPointResult, artifact: Pat
 
 def render(result: OperatingPointResult) -> list[str]:
     lines = [
-        f"operating point for {result.run} on {result.split} "
-        f"(n={result.n_rows}, bench {result.split_sha256[:16]})"
+        (
+            f"operating point for {result.run} on {result.split} "
+            f"(n={result.n_rows}, bench {result.split_sha256[:16]})"
+        )
     ]
     for p in result.points:
         if "skipped" in p:

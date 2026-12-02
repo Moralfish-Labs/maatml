@@ -71,8 +71,10 @@ def test_environment_reward_bridge_enforces_free_text_and_runs_over_stdio() -> N
     server = [
         sys.executable,
         "-c",
-        "from maatml.rollout import serve; from maatml.rollout.example import ArithmeticWorld; "
-        "serve(ArithmeticWorld())",
+        (
+            "from maatml.rollout import serve; from maatml.rollout.example import ArithmeticWorld; "
+            "serve(ArithmeticWorld())"
+        ),
     ]
     with StdioEnvironment(server) as remote:
         remote_bridge = EnvironmentRewardBridge(remote)
