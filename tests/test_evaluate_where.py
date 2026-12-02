@@ -97,10 +97,11 @@ def test_where_reads_only_matching_rows_and_hashes_them(tmp_path: Path) -> None:
     assert SEEN == ["v0", "v2", "v4"]
     assert path.name == "run-w.val.view-request_free.json"
     val = mdir / "output" / "prepared" / "val.jsonl"
-    kept = "".join(
-        line for line in val.read_text().splitlines(keepends=True) if "request_free" in line
+    # The selected lines' bytes as written: on Windows write_text ends them in \r\n.
+    kept = b"".join(
+        line for line in val.read_bytes().splitlines(keepends=True) if b"request_free" in line
     )
-    assert report.extras["split_sha256"] == hashlib.sha256(kept.encode()).hexdigest()
+    assert report.extras["split_sha256"] == hashlib.sha256(kept).hexdigest()
     assert report.extras["split_file_sha256"] == hashlib.sha256(val.read_bytes()).hexdigest()
     assert report.extras["where"] == {"view": "request_free"}
     assert report.extras["rows_in_split"] == 5
