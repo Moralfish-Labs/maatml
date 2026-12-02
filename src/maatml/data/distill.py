@@ -568,16 +568,20 @@ def _write_distill_card(dest: Path, summary: dict[str, Any]) -> Path:
         f"- rejected: {summary['rejected']}",
         f"- duplicates_skipped: {summary['duplicates']}",
         f"- replay: {summary['replay']}",
-        f"- cache: hits={summary['cache_hits']} calls={summary['teacher_calls']} "
-        f"misses={summary['cache_misses']} failures={summary['teacher_failures']}",
+        (
+            f"- cache: hits={summary['cache_hits']} calls={summary['teacher_calls']} "
+            f"misses={summary['cache_misses']} failures={summary['teacher_failures']}"
+        ),
         f"- validator_errors: {summary['validator_errors']}",
         *([f"- aborted: {summary['aborted']}"] if summary.get("aborted") else []),
         f"- cache provenance: {summary.get('cache_provenance')}",
         "",
-        "Every accepted row was gated by evaluation.validator before entering "
-        "the corpus, and carries teacher provenance. Teacher responses are "
-        "recorded in the cache above; re-run with --replay to reproduce this "
-        "corpus offline.",
+        (
+            "Every accepted row was gated by evaluation.validator before entering "
+            "the corpus, and carries teacher provenance. Teacher responses are "
+            "recorded in the cache above; re-run with --replay to reproduce this "
+            "corpus offline."
+        ),
     ]
     card = dest.with_name(dest.stem + ".distill_card.md")
     card.write_text("\n".join(lines) + "\n", encoding="utf-8")

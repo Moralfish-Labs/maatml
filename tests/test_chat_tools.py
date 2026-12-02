@@ -395,10 +395,14 @@ def test_qwen3_tool_row_spans_decode_to_the_assistant_turns(qwen3) -> None:
     ex = _build(TOOL_ROW, qwen3, return_spans=True)
     runs = _supervised_runs(ex, _qwen_decode(qwen3))
     assert runs == [
-        f'<tool_call>\n{{"name": "remember", "arguments": {REMEMBER_ARGS}}}\n'
-        "</tool_call><|im_end|>\n",
-        f'<tool_call>\n{{"name": "search_memory", "arguments": {SEARCH_ARGS}}}\n'
-        "</tool_call><|im_end|>\n",
+        (
+            f'<tool_call>\n{{"name": "remember", "arguments": {REMEMBER_ARGS}}}\n'
+            "</tool_call><|im_end|>\n"
+        ),
+        (
+            f'<tool_call>\n{{"name": "search_memory", "arguments": {SEARCH_ARGS}}}\n'
+            "</tool_call><|im_end|>\n"
+        ),
         "Saved: host is HERC03.<|im_end|>\n",
     ]
     full = qwen3.decode(ex["input_ids"], skip_special_tokens=False)
