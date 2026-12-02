@@ -149,24 +149,6 @@ def test_atomic_write_preserves_original_on_failure(tmp_path):
 # --- append dedup / stale reports / teacher failures -------------------------
 
 
-def test_append_dedups_previously_generated_rows(tmp_path, monkeypatch):
-    _register_dummy_generator()
-    monkeypatch.setattr(datagen_mod, "_default_validate_fn", lambda md, **k: lambda r: True)
-    md = _md(tmp_path, evaluation={"validator": "some_validator"})
-
-    first = run_datagen(md, target=2, append=False, max_attempts=10)
-    assert first["accepted"] == 2
-
-    # The dummy generator is deterministic: a second run proposes the same
-    # sample_ids, which used to double the corpus.
-    second = run_datagen(md, target=2, append=True, max_attempts=10)
-    assert second["duplicates"] == 2
-    assert second["accepted"] == 0
-    assert second["seed_written"] is False
-    assert len(list(iter_jsonl(tmp_path / "seeds.jsonl"))) == 2
-    assert "duplicates_skipped: 2" in (tmp_path / "seeds.datagen_card.md").read_text()
-
-
 def test_stale_reject_report_is_removed_when_nothing_is_rejected(tmp_path, monkeypatch):
     _register_dummy_generator()
     md = _md(tmp_path, evaluation={"validator": "some_validator"})
@@ -211,3 +193,232 @@ def test_teacher_rows_get_per_row_family(tmp_path):
     gen = datagen_mod._teacher_generate_fn(_md(tmp_path), _Teacher(), seed=7, stats=stats)
     row = gen()
     assert row["family"] == row["sample_id"] == "teacher-7-1"
+
+
+# --- rows reach disk as they are accepted; a stopped run can resume ----------
+
+
+def _register_stopping_generator(name, *, stop_after, received=None):
+    """Proposes s1, s2, ... and stops the run after ``stop_after`` rows."""
+    from maatml.data.gated import GenerationAbort
+
+    def _factory(model_def, *, seed=0, existing_ids=frozenset()):
+        if received is not None:
+            received.append(set(existing_ids))
+        state = {"n": 0}
+
+        def _gen():
+            state["n"] += 1
+            while f"s{state['n']}" in existing_ids:
+                state["n"] += 1
+            if stop_after is not None and state["n"] > stop_after:
+                raise GenerationAbort("the endpoint went away")
+            n = state["n"]
+            return {"request": f"r{n}", "target": {"x": n}, "sample_id": f"s{n}"}
+
+        return _gen
+
+    GENERATORS.register(name, _factory, source="test")
+
+
+def _accept_all(monkeypatch):
+    monkeypatch.setattr(datagen_mod, "_default_validate_fn", lambda md, **k: lambda r: True)
+
+
+def test_accepted_rows_are_on_disk_when_the_run_stops(tmp_path, monkeypatch):
+    from maatml.data.gated import GenerationAbort
+
+    _register_stopping_generator("stops_gen", stop_after=3)
+    _accept_all(monkeypatch)
+    seed = tmp_path / "seeds.jsonl"
+    write_jsonl_atomic(seed, [{"keep": 1}])
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="stops_gen")
+
+    with pytest.raises(GenerationAbort):
+        run_datagen(md, target=10, append=False, max_attempts=50)
+
+    partial = tmp_path / "seeds.datagen_partial.jsonl"
+    assert [r["sample_id"] for r in iter_jsonl(partial)] == ["s1", "s2", "s3"]
+    # The seed file is only replaced by a run that finishes.
+    assert list(iter_jsonl(seed)) == [{"keep": 1}]
+    card = (tmp_path / "seeds.datagen_card.md").read_text()
+    assert "run: stopped" in card and "GenerationAbort" in card
+    assert "kept: 3" in card and "--resume" in card
+
+
+def test_an_interrupt_keeps_the_rows_and_propagates(tmp_path, monkeypatch):
+    def _factory(model_def, *, seed=0):
+        state = {"n": 0}
+
+        def _gen():
+            state["n"] += 1
+            if state["n"] == 3:
+                raise KeyboardInterrupt
+            return {"request": "r", "target": {"x": state["n"]}, "sample_id": f"k{state['n']}"}
+
+        return _gen
+
+    GENERATORS.register("interrupted_gen", _factory, source="test")
+    _accept_all(monkeypatch)
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="interrupted_gen")
+    with pytest.raises(KeyboardInterrupt):
+        run_datagen(md, target=10, append=False, max_attempts=50)
+    assert len(list(iter_jsonl(tmp_path / "seeds.datagen_partial.jsonl"))) == 2
+    assert "KeyboardInterrupt" in (tmp_path / "seeds.datagen_card.md").read_text()
+
+
+def test_rejects_are_on_disk_when_the_run_stops(tmp_path, monkeypatch):
+    from maatml.data.gated import GenerationAbort
+
+    _register_stopping_generator("stops_reject_gen", stop_after=2)
+    monkeypatch.setattr(datagen_mod, "_default_validate_fn", lambda md, **k: lambda r: False)
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="stops_reject_gen")
+    with pytest.raises(GenerationAbort):
+        run_datagen(md, target=10, append=False, max_attempts=50)
+    rejects = tmp_path / "seeds.datagen_rejected.jsonl"
+    assert [r["sample_id"] for r in iter_jsonl(rejects)] == ["s1", "s2"]
+
+
+def test_a_stopped_runs_rows_are_not_overwritten_without_resume(tmp_path, monkeypatch):
+    from maatml.data.gated import GenerationAbort
+
+    _register_stopping_generator("refuse_gen", stop_after=2)
+    _accept_all(monkeypatch)
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="refuse_gen")
+    with pytest.raises(GenerationAbort):
+        run_datagen(md, target=10, append=False, max_attempts=50)
+
+    with pytest.raises(DatagenConfigError, match="--resume"):
+        run_datagen(md, target=10, append=False, max_attempts=50)
+    assert len(list(iter_jsonl(tmp_path / "seeds.datagen_partial.jsonl"))) == 2
+
+
+def test_resume_continues_where_the_stopped_run_left_off(tmp_path, monkeypatch):
+    from maatml.data.gated import GenerationAbort
+
+    received: list[set] = []
+    _register_stopping_generator("resume_gen", stop_after=2, received=received)
+    _accept_all(monkeypatch)
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="resume_gen")
+    with pytest.raises(GenerationAbort):
+        run_datagen(md, target=4, append=False, max_attempts=50)
+
+    _register_stopping_generator("resume_gen", stop_after=None, received=received)
+    result = run_datagen(md, target=4, append=False, max_attempts=50, resume=True)
+
+    # The generator is told which rows exist, so it does not make them again.
+    assert received == [set(), {"s1", "s2"}]
+    assert result["resumed"] == 2 and result["accepted"] == 4 and result["duplicates"] == 0
+    ids = [r["sample_id"] for r in iter_jsonl(tmp_path / "seeds.jsonl")]
+    assert ids == ["s1", "s2", "s3", "s4"]
+    assert not (tmp_path / "seeds.datagen_partial.jsonl").exists()
+    assert "resumed: 2" in (tmp_path / "seeds.datagen_card.md").read_text()
+
+
+def test_resume_tells_the_generator_what_the_stopped_run_rejected(tmp_path, monkeypatch):
+    from maatml.data.gated import GenerationAbort
+
+    told = []
+
+    def _factory(model_def, *, seed=0, existing_ids=frozenset(), rejected_ids=frozenset()):
+        told.append((set(existing_ids), set(rejected_ids)))
+        made = iter(n for n in range(1, 50) if f"s{n}" not in existing_ids | rejected_ids)
+
+        def _gen():
+            n = next(made)
+            if len(told) == 1 and n > 4:
+                raise GenerationAbort("stopped")
+            return {"request": "bad" if n % 2 else "good", "target": {"x": n}, "sample_id": f"s{n}"}
+
+        return _gen
+
+    GENERATORS.register("rejected_ids_gen", _factory, source="test")
+    monkeypatch.setattr(
+        datagen_mod, "_default_validate_fn", lambda md, **k: lambda r: r["request"] == "good"
+    )
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="rejected_ids_gen")
+    with pytest.raises(GenerationAbort):
+        run_datagen(md, target=3, append=False, max_attempts=50)
+    result = run_datagen(md, target=3, append=False, max_attempts=50, resume=True)
+
+    assert told == [(set(), set()), ({"s2", "s4"}, {"s1", "s3"})]
+    assert result["tries"] == 2  # s5 rejected, s6 accepted: nothing judged twice
+    rejected = [r["sample_id"] for r in iter_jsonl(tmp_path / "seeds.datagen_rejected.jsonl")]
+    assert rejected == ["s1", "s3", "s5"]
+
+
+def test_resume_judges_the_kept_rows_again(tmp_path, monkeypatch):
+    _register_stopping_generator("rejudge_gen", stop_after=None)
+    partial = tmp_path / "seeds.datagen_partial.jsonl"
+    write_jsonl_atomic(
+        partial,
+        [
+            {"request": "r1", "target": {"x": 1}, "sample_id": "s1"},
+            {"request": "bad", "target": {"x": 0}, "sample_id": "old-bad"},
+        ],
+    )
+    monkeypatch.setattr(
+        datagen_mod, "_default_validate_fn", lambda md, **k: lambda r: r["request"] != "bad"
+    )
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="rejudge_gen")
+    result = run_datagen(md, target=2, append=False, max_attempts=50, resume=True)
+
+    assert result["resumed"] == 1 and result["rejected"] == 1
+    assert [r["sample_id"] for r in iter_jsonl(tmp_path / "seeds.jsonl")] == ["s1", "s2"]
+    rejects = list(iter_jsonl(tmp_path / "seeds.datagen_rejected.jsonl"))
+    assert [r["sample_id"] for r in rejects] == ["old-bad"]
+
+
+def test_target_counts_new_rows_when_appending(tmp_path, monkeypatch):
+    _register_dummy_generator()
+    _accept_all(monkeypatch)
+    md = _md(tmp_path, evaluation={"validator": "some_validator"})
+    run_datagen(md, target=2, append=False, max_attempts=10)
+
+    second = run_datagen(md, target=2, append=True, max_attempts=10)
+    ids = [r["sample_id"] for r in iter_jsonl(tmp_path / "seeds.jsonl")]
+    assert second["duplicates"] == 2 and second["accepted"] == 2
+    assert ids == ["s1", "s2", "s3", "s4"]
+
+
+def test_progress_lines_say_how_far_and_how_long(tmp_path, monkeypatch):
+    import io
+
+    from rich.console import Console
+
+    _register_dummy_generator()
+    _accept_all(monkeypatch)
+    out = io.StringIO()
+    monkeypatch.setattr(datagen_mod, "console", Console(file=out, width=200, no_color=True))
+    ticks = iter(float(t) for t in range(0, 1000, 10))
+    md = _md(tmp_path, evaluation={"validator": "some_validator"})
+    run_datagen(
+        md,
+        target=6,
+        append=False,
+        max_attempts=10,
+        progress_interval_s=25.0,
+        clock=lambda: next(ticks),
+    )
+    lines = [line for line in out.getvalue().splitlines() if line.startswith("datagen")]
+    # Ten seconds a try: the first try, then every third, then the last.
+    assert lines[0] == (
+        "datagen 1/6 accepted  0 rejected  0 duplicates  1 tried  10.0s a try  ~1m left"
+    )
+    assert [line.split()[1] for line in lines] == ["1/6", "4/6", "6/6"]
+    assert "left" not in lines[-1]
+
+
+def test_resume_drops_a_last_row_the_stop_cut_short(tmp_path, monkeypatch):
+    _register_stopping_generator("cut_gen", stop_after=None)
+    _accept_all(monkeypatch)
+    partial = tmp_path / "seeds.datagen_partial.jsonl"
+    partial.write_text(
+        '{"request": "r1", "sample_id": "s1", "target": {"x": 1}}\n{"request": "r2", "sam',
+        encoding="utf-8",
+    )
+    md = _md(tmp_path, evaluation={"validator": "v"}, generator="cut_gen")
+    result = run_datagen(md, target=3, append=False, max_attempts=50, resume=True)
+    assert result["resumed"] == 1
+    ids = [r["sample_id"] for r in iter_jsonl(tmp_path / "seeds.jsonl")]
+    assert ids == ["s1", "s2", "s3"]

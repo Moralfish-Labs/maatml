@@ -52,6 +52,29 @@ Runs a registered generator (or a teacher) and keeps only rows the validator
 accepts. Fails closed when no validator is configured unless you pass
 `--allow-ungated`. See [the lifecycle](lifecycle.md) for the gating contract.
 
+`--target` counts new rows: a candidate already in the output file (when
+appending) is a duplicate, not validated and not counted. About once a minute
+the run prints how far it is and how long it has left, from its own tries:
+
+```text
+datagen 412/4370 accepted  131 rejected  0 duplicates  543 tried  9.1s a try  ~595m left
+```
+
+Each accepted row goes to `<out>.datagen_partial.jsonl` and each rejected one
+to `<out>.datagen_rejected.jsonl` as soon as it is judged. The output file is
+replaced only when the run finishes, so a run that stops (an error, Ctrl-C,
+SIGTERM, a timeout) keeps what it made and leaves the output as it was; its
+card (`<out>.datagen_card.md`) says `run: stopped` and why.
+
+```bash
+maatml datagen <model> --target 4370 --resume   # continue a stopped run
+```
+
+`--resume` judges the kept rows again, counts the ones still accepted toward
+`--target`, and appends to the reject report. Without it, datagen refuses to
+start over a stopped run's rows rather than overwrite them; remove the partial
+file to start over.
+
 ## `maatml distill`: label a prompt pool
 
 Where `datagen` invents whole rows, `distill` starts from prompts you already

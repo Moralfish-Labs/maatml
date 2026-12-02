@@ -53,7 +53,7 @@ from .registry import (
 )
 from .runs import list_runs, resolve_checkpoint
 from .scaffold import normalize_architecture, scaffold_model, validate_model_dir
-from .training.signals import TrainingInterrupted
+from .training.signals import TrainingInterrupted, TrainingStopController
 
 # MPS unsupported-op fallback to CPU; harmless on non-Mac.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
@@ -1164,37 +1164,62 @@ def cmd_datagen(
         help="Permit datagen with no evaluation.validator; the run and dataset "
         "card are marked UNGATED (rows are NOT validator-gated).",
     ),
+    resume: bool = typer.Option(
+        False,
+        "--resume",
+        help="Continue a stopped run: its kept rows (judged again) count toward "
+        "--target and the generator is told which rows exist.",
+    ),
 ) -> None:
-    """Generate validator-gated seed rows via a registered generator or teacher."""
+    """Generate validator-gated seed rows via a registered generator or teacher.
+
+    Prints progress about once a minute and writes each judged row as it goes,
+    so a stopped run keeps its rows for --resume.
+    """
     md = load_model_def(model_dir)
     _boot_plugins(md)
-    from .data.datagen import DatagenConfigError, run_datagen
+    from .data.datagen import DatagenConfigError, datagen_paths, kept_rows, run_datagen
     from .data.gated import GenerationAbort
 
+    def _stopped(verb: str, exc: BaseException) -> typer.Exit:
+        partial = datagen_paths(md, out).partial
+        held = len(kept_rows(partial)) if partial.is_file() else 0
+        console.print(f"[red]datagen {verb}[/] {exc}")
+        if held:
+            console.print(
+                f"[yellow]note[/] {held} accepted rows kept in {partial}; "
+                "run datagen again with --resume to continue"
+            )
+        return typer.Exit(code=1)
+
     try:
-        result = run_datagen(
-            md,
-            target=target,
-            seed=seed,
-            out_path=out,
-            use_teacher=teacher,
-            append=append,
-            allow_ungated=allow_ungated,
-        )
+        with TrainingStopController().installed():
+            result = run_datagen(
+                md,
+                target=target,
+                seed=seed,
+                out_path=out,
+                use_teacher=teacher,
+                append=append,
+                allow_ungated=allow_ungated,
+                resume=resume,
+            )
     except DatagenConfigError as exc:
         console.print(f"[red]datagen refused[/] {exc}")
         raise typer.Exit(code=1) from exc
     except GenerationAbort as exc:
-        console.print(f"[red]datagen aborted[/] {exc}")
-        raise typer.Exit(code=1) from exc
+        raise _stopped("aborted", exc) from exc
+    except (TrainingInterrupted, KeyboardInterrupt) as exc:
+        raise _stopped("stopped", exc) from exc
     except (KeyError, ImportError) as exc:
         console.print(f"[red]datagen failed[/] {exc}")
         raise typer.Exit(code=1) from exc
     status = "GATED" if result["gated"] else "UNGATED"
     console.print(
         f"[green]datagen[/] status={status} generator={result['generator']} "
-        f"accepted={result['accepted']} rejected={result['rejected']} "
-        f"duplicates={result['duplicates']} out={result['out_path']}"
+        f"accepted={result['accepted']} resumed={result['resumed']} "
+        f"rejected={result['rejected']} duplicates={result['duplicates']} "
+        f"tries={result['tries']} out={result['out_path']}"
     )
     if result["teacher_failures"]:
         console.print(

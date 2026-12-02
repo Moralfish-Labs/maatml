@@ -43,7 +43,7 @@ operations. See [lifecycle](lifecycle.md).
 
 | Command | Purpose |
 | --- | --- |
-| `maatml datagen MODEL --target 100` | Generate rows with the registered generator; `--teacher` uses a teacher endpoint. |
+| `maatml datagen MODEL --target 100` | Generate rows with the registered generator; `--teacher` uses a teacher endpoint. Prints progress as it goes and writes each judged row at once; `--resume` continues a stopped run. |
 | `maatml distill MODEL --prompts prompts.jsonl` | Label prompts through a teacher; `--replay` consumes the recorded cache offline. |
 | `maatml ingest MODEL --input rows.jsonl` | Map, sanitize and optionally validate imported rows (`--video` extracts frames via ffmpeg). |
 | `maatml mint MODEL --input candidates.jsonl` | Create chosen/rejected preference pairs from validator verdicts. |

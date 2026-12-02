@@ -44,6 +44,11 @@ Runs a registered generator (or a teacher) and keeps only rows the validator
 accepts. It **fails closed** when no validator is configured unless you pass
 `--allow-ungated`; ungated synthetic data teaches a contract nobody checks.
 
+`--target` counts new rows. The run prints progress about once a minute and
+writes each judged row at once (`<out>.datagen_partial.jsonl`, the reject
+report); the output is replaced only when it finishes. A stopped run keeps its
+rows: continue it with `--resume`, which judges them again.
+
 ## `distill`: label a prompt pool
 
 Where `datagen` invents whole rows, `distill` starts from prompts you already

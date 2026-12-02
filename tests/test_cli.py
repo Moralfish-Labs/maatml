@@ -637,3 +637,48 @@ def test_run_without_gates_refuses_to_start(tmp_path: Path) -> None:
     result = runner.invoke(app, ["run", str(mdir)])
     assert result.exit_code != 0
     assert "gates" in plain(result.output)
+
+
+def test_a_stopped_datagen_names_the_kept_rows_and_resume_finishes_it(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from maatml.data.gated import GenerationAbort
+    from maatml.registry import GENERATORS, VALIDATORS
+
+    VALIDATORS.register("cli_datagen_ok", lambda raw, **k: SimpleNamespace(ok=True), source="test")
+    stop = {"after": 2}
+
+    def _factory(model_def, *, seed=0, existing_ids=frozenset()):
+        made = iter(n for n in range(1, 100) if f"c{n}" not in existing_ids)
+
+        def _gen():
+            n = next(made)
+            if stop["after"] is not None and n > stop["after"]:
+                raise GenerationAbort("endpoint gone")
+            return {"request": f"r{n}", "target": {"x": n}, "sample_id": f"c{n}"}
+
+        return _gen
+
+    GENERATORS.register("cli_datagen_gen", _factory, source="test")
+    # The text after seed_samples continues the dataset section.
+    mdir = _write_model(
+        tmp_path,
+        evaluation="  generator: cli_datagen_gen\n",
+        extra="evaluation:\n  validator: cli_datagen_ok\n",
+    )
+
+    first = runner.invoke(app, ["datagen", str(mdir), "--target", "4", "--no-append"])
+    assert first.exit_code == 1
+    out = plain(first.output)
+    assert "datagen aborted" in out and "2 accepted rows kept in" in out and "--resume" in out
+
+    refused = runner.invoke(app, ["datagen", str(mdir), "--target", "4", "--no-append"])
+    assert refused.exit_code == 1 and "--resume" in plain(refused.output)
+
+    stop["after"] = None
+    done = runner.invoke(app, ["datagen", str(mdir), "--target", "4", "--no-append", "--resume"])
+    assert done.exit_code == 0, done.output
+    out = plain(done.output)
+    assert "accepted=4 resumed=2" in out and "datagen 4/4 accepted" in out
+    rows = (mdir / "datasets" / "seeds.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(r)["sample_id"] for r in rows] == ["c1", "c2", "c3", "c4"]

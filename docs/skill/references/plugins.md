@@ -234,6 +234,11 @@ def my_generator(model_def, *, seed=0, **kwargs):
 `--allow-ungated`. Ungated synthetic data is the fastest way to teach a model a
 contract nobody checks.
 
+When a candidate is expensive (a teacher call, a rendering), declare
+`existing_ids` and `rejected_ids` and skip those `sample_id`s: datagen passes
+the rows already in the output and, on `--resume`, the ones the stopped run
+rejected. `**kwargs` alone does not opt in.
+
 ## Exporters, compilers, servers
 
 ```python

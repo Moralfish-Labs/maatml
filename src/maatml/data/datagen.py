@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import inspect
 import json
+import math
+import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import IO, Any, Callable, Optional
+
+from rich.console import Console
 
 from ..config import ModelDefinition, get_dataset_cfg
 from ..registry import GENERATORS, VALIDATORS
@@ -12,6 +19,8 @@ from ..utils.io import iter_jsonl, write_jsonl_atomic
 from .gated import GenerationAbort, build_gated_corpus
 from .ingest import _row_id
 from .teacher import TeacherClient
+
+console = Console()
 
 
 class DatagenConfigError(ValueError):
@@ -148,6 +157,127 @@ def _teacher_generate_fn(
     return _fn
 
 
+PROGRESS_INTERVAL_S = 60.0
+
+
+@dataclass(frozen=True)
+class DatagenPaths:
+    """Where a datagen run writes: the rows, the rows kept so far, rejects, card."""
+
+    out: Path
+    partial: Path
+    rejected: Path
+    card: Path
+
+
+def datagen_paths(
+    model_def: ModelDefinition, out_path: Optional[str | Path] = None
+) -> DatagenPaths:
+    """The files a datagen run into ``out_path`` (or ``dataset.seed_samples``) writes."""
+    cfg = get_dataset_cfg(model_def)
+    seed_rel = cfg.get("seed_samples") or "datasets/samples/seed_samples.jsonl"
+    dest = Path(out_path) if out_path else model_def.resolve(str(seed_rel))
+    return DatagenPaths(
+        out=dest,
+        partial=dest.with_name(dest.stem + ".datagen_partial.jsonl"),
+        rejected=dest.with_name(dest.stem + ".datagen_rejected.jsonl"),
+        card=dest.with_name(dest.stem + ".datagen_card.md"),
+    )
+
+
+class _Progress:
+    """Prints how far a run is and how long it has left, at most once an interval.
+
+    The time left comes from this run's own tries and acceptance rate, as
+    ``evaluate`` does, never from a rate measured on another machine.
+    """
+
+    def __init__(
+        self,
+        *,
+        target: int,
+        cap: int,
+        resumed: int,
+        interval_s: float,
+        clock: Callable[[], float],
+    ) -> None:
+        self.target = target
+        self.cap = cap
+        self.resumed = resumed
+        self.interval_s = interval_s
+        self.clock = clock
+        self.start = clock()
+        self.last: Optional[float] = None
+
+    def report(
+        self,
+        tries: int,
+        accepted: int,
+        rejected: int,
+        duplicates: int,
+        *,
+        final: bool = False,
+    ) -> None:
+        now = self.clock()
+        if not final and self.last is not None and now - self.last < self.interval_s:
+            return
+        self.last = now
+        per_try = (now - self.start) / tries if tries else 0.0
+        line = (
+            f"[cyan]datagen[/] {accepted}/{self.target} accepted  {rejected} rejected  "
+            f"{duplicates} duplicates  {tries} tried  {per_try:.1f}s a try"
+        )
+        need = self.target - accepted
+        if not final and need > 0:
+            tries_left = max(self.cap - tries, 0)
+            new = accepted - self.resumed
+            if new > 0:
+                tries_left = min(tries_left, math.ceil(need * tries / new))
+                line += f"  ~{per_try * tries_left / 60.0:.0f}m left"
+            else:
+                line += f"  at most ~{per_try * tries_left / 60.0:.0f}m left"
+        console.print(line)
+
+
+def _declared(factory: Callable[..., Any], name: str) -> bool:
+    """Whether a generator factory declares ``name`` (``**kwargs`` alone does not)."""
+    try:
+        params = inspect.signature(factory).parameters
+    except (TypeError, ValueError):
+        return False
+    param = params.get(name)
+    return param is not None and param.kind in (
+        inspect.Parameter.KEYWORD_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    )
+
+
+def _append_row(handle: IO[str], row: dict[str, Any]) -> None:
+    """One row to an open JSONL file, flushed so a killed run still leaves it."""
+    handle.write(json.dumps(row, sort_keys=True) + "\n")
+    handle.flush()
+
+
+def _rejected_ids(report: Path, dropped: list[dict[str, Any]]) -> frozenset[str]:
+    """Sample ids the run being resumed rejected, from its report and the re-judging."""
+    rows = (kept_rows(report) if report.is_file() else []) + dropped
+    return frozenset(str(row["sample_id"]) for row in rows if row.get("sample_id"))
+
+
+def kept_rows(path: Path) -> list[dict[str, Any]]:
+    """A stopped run's kept rows, without a last line the stop cut short."""
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows: list[dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            if index == len(lines) - 1:
+                break
+            raise
+    return rows
+
+
 def run_datagen(
     model_def: ModelDefinition,
     *,
@@ -158,16 +288,55 @@ def run_datagen(
     max_attempts: Optional[int] = None,
     append: bool = True,
     allow_ungated: bool = False,
+    resume: bool = False,
+    progress_interval_s: float = PROGRESS_INTERVAL_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    """Generate validator-gated seed rows via a registered generator or teacher."""
+    """Generate validator-gated seed rows via a registered generator or teacher.
+
+    Each accepted row is written to ``<out>.datagen_partial.jsonl`` and each
+    rejected one to ``<out>.datagen_rejected.jsonl`` as soon as it is judged,
+    so a run that stops keeps what it made. The output file is replaced only
+    when the run finishes. ``resume`` takes a stopped run's kept rows (judged
+    again by the validator) toward ``target``; without it a stopped run's rows
+    are refused rather than overwritten. ``target`` counts new rows: a
+    candidate already in the output (when appending) is a duplicate.
+    """
     cfg = get_dataset_cfg(model_def)
-    seed_rel = cfg.get("seed_samples") or "datasets/samples/seed_samples.jsonl"
-    dest = Path(out_path) if out_path else model_def.resolve(str(seed_rel))
+    paths = datagen_paths(model_def, out_path)
+    dest = paths.out
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     validator_name = (model_def.evaluation or {}).get("validator")
     gated = bool(validator_name)
     validate_fn = _default_validate_fn(model_def, allow_ungated=allow_ungated)
+
+    left_over = paths.partial.is_file() and paths.partial.stat().st_size > 0
+    if left_over and not resume:
+        held = len(kept_rows(paths.partial))
+        raise DatagenConfigError(
+            f"a stopped datagen run left {held} accepted rows in {paths.partial}. "
+            "Pass --resume to keep them and continue, or remove the file to start over."
+        )
+
+    existing = list(iter_jsonl(dest)) if (append and dest.is_file()) else []
+    seen = {_row_id(row) for row in existing}
+
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    duplicates = 0
+    if left_over:
+        for row in kept_rows(paths.partial):
+            rid = _row_id(row)
+            if rid in seen:
+                duplicates += 1
+            elif validate_fn(row):
+                seen.add(rid)
+                kept.append(row)
+            else:
+                dropped.append(row)
+        # Only rows the validator still accepts stay in the stopped run's file.
+        write_jsonl_atomic(paths.partial, kept)
 
     teacher_stats: dict[str, Any] = {
         "failures": 0,
@@ -190,92 +359,148 @@ def run_datagen(
             )
         gen_name = str(raw_gen)
         factory = GENERATORS.require(gen_name)
-        generate_fn = factory(model_def, seed=seed)
+        known: dict[str, Any] = {}
+        if _declared(factory, "existing_ids"):
+            known["existing_ids"] = frozenset(seen)
+        if _declared(factory, "rejected_ids"):
+            rejected_ids = _rejected_ids(paths.rejected, dropped) if resume else frozenset()
+            known["rejected_ids"] = rejected_ids
+        generate_fn = factory(model_def, seed=seed, **known)
 
-    accepted, rejected = build_gated_corpus(
-        generate_fn=generate_fn,
-        validate_fn=validate_fn,
-        target_n=target,
-        max_attempts=max_attempts,
+    remaining = max(target - len(kept), 0)
+    cap = max_attempts if max_attempts is not None else max(remaining * 20, 1)
+    progress = _Progress(
+        target=target,
+        cap=cap,
+        resumed=len(kept),
+        interval_s=progress_interval_s,
+        clock=clock,
     )
+    counts = {"tries": 0, "duplicates": duplicates, "rejected": len(dropped)}
 
-    reject_path = dest.with_name(dest.stem + ".datagen_rejected.jsonl")
-    if rejected:
-        write_jsonl_atomic(reject_path, rejected)
-    else:
+    def _is_duplicate(row: dict[str, Any]) -> bool:
+        if _row_id(row) in seen:
+            counts["duplicates"] += 1
+            return True
+        return False
+
+    accepted: list[dict[str, Any]] = []
+    stopped: Optional[BaseException] = None
+    reject_mode = "a" if resume else "w"
+    with (
+        open(paths.partial, "a", encoding="utf-8") as kept_out,
+        open(paths.rejected, reject_mode, encoding="utf-8") as rejected_out,
+    ):
+        for row in dropped:
+            _append_row(rejected_out, row)
+
+        def _on_accept(row: dict[str, Any]) -> None:
+            seen.add(_row_id(row))
+            _append_row(kept_out, row)
+
+        def _on_reject(row: dict[str, Any], _exc: Any) -> None:
+            counts["rejected"] += 1
+            _append_row(rejected_out, row)
+
+        def _on_progress(tries: int, n_accepted: int, _n_rejected: int) -> None:
+            counts["tries"] = tries
+            progress.report(tries, len(kept) + n_accepted, counts["rejected"], counts["duplicates"])
+
+        try:
+            accepted, _ = build_gated_corpus(
+                generate_fn=generate_fn,
+                validate_fn=validate_fn,
+                target_n=remaining,
+                max_attempts=cap,
+                on_accept=_on_accept,
+                on_reject=_on_reject,
+                is_duplicate=_is_duplicate,
+                on_progress=_on_progress,
+            )
+        except BaseException as exc:  # noqa: BLE001  record the stop, then re-raise it
+            stopped = exc
+
+    if stopped is not None:
+        held = len(kept_rows(paths.partial))
+        reason = type(stopped).__name__ + (f": {stopped}" if str(stopped) else "")
+        with contextlib.suppress(OSError):
+            _write_datagen_card(
+                dest,
+                generator=gen_name,
+                validator=str(validator_name) if validator_name else None,
+                gated=gated,
+                accepted=held,
+                rejected=counts["rejected"],
+                duplicates=counts["duplicates"],
+                seed_written=False,
+                protected_existing=dest.is_file(),
+                append=append,
+                teacher_stats=teacher_stats if use_teacher else None,
+                tries=counts["tries"],
+                resumed=len(kept),
+                stopped=reason,
+                partial=paths.partial,
+            )
+        raise stopped
+
+    progress.report(
+        counts["tries"],
+        len(kept) + len(accepted),
+        counts["rejected"],
+        counts["duplicates"],
+        final=True,
+    )
+    rows = kept + accepted
+    if counts["rejected"] == 0:
         # A stale report from a previous run would otherwise be read as this
         # run's rejects.
-        reject_path.unlink(missing_ok=True)
+        paths.rejected.unlink(missing_ok=True)
 
     # D2: never truncate or rewrite a non-empty seed file when nothing was
     # accepted. A validator that rejected everything (or an empty run) must not
     # destroy a hand-curated corpus.
     seed_existing_nonempty = dest.is_file() and dest.stat().st_size > 0
-    duplicates = 0
-    if not accepted:
+    if rows:
+        write_jsonl_atomic(dest, existing + rows)
+        seed_written = True
+        protected_existing = False
+    else:
         seed_written = False
         protected_existing = seed_existing_nonempty
-    else:
-        existing = list(iter_jsonl(dest)) if (append and dest.is_file()) else []
-        accepted, duplicates = _dedup_against(existing, accepted)
-        if accepted:
-            write_jsonl_atomic(dest, existing + accepted)
-            seed_written = True
-            protected_existing = False
-        else:
-            # Everything generated was already in the corpus: leave it alone.
-            seed_written = False
-            protected_existing = seed_existing_nonempty
+    paths.partial.unlink(missing_ok=True)
 
     card_path = _write_datagen_card(
         dest,
         generator=gen_name,
         validator=str(validator_name) if validator_name else None,
         gated=gated,
-        accepted=len(accepted),
-        rejected=len(rejected),
-        duplicates=duplicates,
+        accepted=len(rows),
+        rejected=counts["rejected"],
+        duplicates=counts["duplicates"],
         seed_written=seed_written,
         protected_existing=protected_existing,
         append=append,
         teacher_stats=teacher_stats if use_teacher else None,
+        tries=counts["tries"],
+        resumed=len(kept),
     )
 
     return {
         "generator": gen_name,
         "validator": str(validator_name) if validator_name else None,
         "gated": gated,
-        "accepted": len(accepted),
-        "rejected": len(rejected),
-        "duplicates": duplicates,
+        "accepted": len(rows),
+        "resumed": len(kept),
+        "rejected": counts["rejected"],
+        "duplicates": counts["duplicates"],
+        "tries": counts["tries"],
         "teacher_failures": teacher_stats["failures"] if use_teacher else 0,
         "seed_written": seed_written,
         "protected_existing": protected_existing,
         "out_path": str(dest),
-        "reject_path": str(reject_path) if rejected else None,
+        "reject_path": str(paths.rejected) if counts["rejected"] else None,
         "card_path": str(card_path),
     }
-
-
-def _dedup_against(
-    existing: list[dict[str, Any]], accepted: list[dict[str, Any]]
-) -> tuple[list[dict[str, Any]], int]:
-    """Drop accepted rows already present in the corpus (by ingest row id).
-
-    Appending re-generated rows silently doubled the corpus, which then shows
-    up as leakage across splits rather than as an obvious duplicate.
-    """
-    seen = {_row_id(row) for row in existing}
-    unique: list[dict[str, Any]] = []
-    duplicates = 0
-    for row in accepted:
-        rid = _row_id(row)
-        if rid in seen:
-            duplicates += 1
-            continue
-        seen.add(rid)
-        unique.append(row)
-    return unique, duplicates
 
 
 def _write_datagen_card(
@@ -291,6 +516,10 @@ def _write_datagen_card(
     append: bool,
     duplicates: int = 0,
     teacher_stats: Optional[dict[str, Any]] = None,
+    tries: int = 0,
+    resumed: int = 0,
+    stopped: Optional[str] = None,
+    partial: Optional[Path] = None,
 ) -> Path:
     """Write a provenance card next to the seed file recording gate status."""
     status = "GATED" if gated else "UNGATED"
@@ -300,7 +529,10 @@ def _write_datagen_card(
         f"- status: {status}",
         f"- generator: {generator}",
         f"- validator: {validator or 'none (UNGATED)'}",
-        f"- accepted: {accepted}",
+        f"- run: {'stopped (' + stopped + ')' if stopped else 'complete'}",
+        f"- tries: {tries}",
+        f"- {'kept' if stopped else 'accepted'}: {accepted}",
+        f"- resumed: {resumed}",
         f"- rejected: {rejected}",
         f"- duplicates_skipped: {duplicates}",
         f"- append: {append}",
@@ -312,6 +544,13 @@ def _write_datagen_card(
             f"- teacher_failures: {teacher_stats['failures']}",
             f"- teacher_malformed_rows: {teacher_stats['malformed']}",
             f"- teacher_first_error: {teacher_stats['first_error'] or 'none'}",
+        ]
+    if stopped:
+        lines += [
+            "",
+            "The run stopped before its target. Its accepted rows are kept in "
+            f"{partial.name if partial else 'the partial file'}; the output file "
+            "was not changed. Run datagen again with --resume to continue from them.",
         ]
     if not gated:
         lines += [

@@ -8,6 +8,37 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Added
+
+- `maatml datagen` prints its progress about once a minute: rows accepted of
+  the target, rejected, duplicates, tries, seconds a try and the time left,
+  from the run's own tries.
+- `maatml datagen --resume` continues a stopped run. The rows it kept are
+  judged again by the validator and count toward `--target`. A generator that
+  declares `existing_ids` or `rejected_ids` is told which candidates are
+  already judged, so it does not make them again.
+
+### Changed
+
+- `maatml datagen` writes each accepted row to `<out>.datagen_partial.jsonl`
+  and each rejected one to the reject report as soon as it is judged, and
+  replaces the output only when the run finishes. A run that stops on an
+  error, Ctrl-C, SIGTERM or a timeout keeps its rows and writes a card that
+  says `run: stopped` and why. It used to hold every row in memory until the
+  end and lose them all. A stopped run's rows are refused rather than
+  overwritten unless `--resume` is passed.
+- `maatml datagen --target` counts new rows. A candidate already in the
+  output is skipped before validation and does not count, so appending makes
+  `--target` new rows instead of fewer.
+- The datagen card records the tries, the rows resumed, and whether the run
+  completed.
+
+### Fixed
+
+- `build_gated_corpus` reported a row whose validator raised to `on_reject`
+  twice, and a failed generate call with a different record from the one it
+  kept.
+
 ## [0.21.3] - 2026-12-01
 
 ### Added

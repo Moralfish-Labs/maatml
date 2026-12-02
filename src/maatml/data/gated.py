@@ -24,12 +24,22 @@ def build_gated_corpus(
     target_n: int,
     max_attempts: Optional[int] = None,
     on_reject: Optional[Callable[[dict[str, Any], Any], None]] = None,
+    on_accept: Optional[Callable[[dict[str, Any]], None]] = None,
+    is_duplicate: Optional[Callable[[dict[str, Any]], bool]] = None,
+    on_progress: Optional[Callable[[int, int, int], None]] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Loop until ``target_n`` accepted rows or ``max_attempts`` exhausted.
 
     ``generate_fn`` returns a candidate row (or ``None`` to skip).
-    ``validate_fn`` returns True to accept. Rejected rows (and optionally
-    generate-None skips are not recorded) are collected for reporting.
+    ``validate_fn`` returns True to accept. Rejected rows (generate-None skips
+    are not recorded) are collected for reporting.
+
+    Each accepted row goes to ``on_accept`` and each rejected one to
+    ``on_reject`` (with the exception, if one was raised) as soon as it is
+    judged, so a caller can keep them on disk while the loop runs. A
+    candidate ``is_duplicate`` reports as already held is neither validated
+    nor counted toward ``target_n``. ``on_progress`` receives
+    ``(tries, accepted, rejected)`` after every try.
 
     Returns ``(accepted, rejected)``.
     """
@@ -41,32 +51,50 @@ def build_gated_corpus(
     rejected: list[dict[str, Any]] = []
     attempts = 0
 
+    def _reject(row: dict[str, Any], exc: Any) -> None:
+        rejected.append(row)
+        if on_reject is not None:
+            on_reject(row, exc)
+
     while len(accepted) < target_n and attempts < attempts_cap:
         attempts += 1
-        try:
-            row = generate_fn()
-        except GenerationAbort:
-            raise
-        except Exception as exc:  # noqa: BLE001  treat generate errors as rejects
-            rejected.append({"error": str(exc), "_generate_failed": True})
-            if on_reject is not None:
-                on_reject({"error": str(exc)}, exc)
-            continue
-        if row is None:
-            continue
-        try:
-            ok = bool(validate_fn(row))
-        except Exception as exc:  # noqa: BLE001
-            ok = False
-            row = dict(row)
-            row["_validate_error"] = str(exc)
-            if on_reject is not None:
-                on_reject(row, exc)
-        if ok:
-            accepted.append(row)
-        else:
-            rejected.append(row)
-            if on_reject is not None:
-                on_reject(row, None)
+        _try_one(generate_fn, validate_fn, is_duplicate, on_accept, accepted, _reject)
+        if on_progress is not None:
+            on_progress(attempts, len(accepted), len(rejected))
 
     return accepted, rejected
+
+
+def _try_one(
+    generate_fn: GenerateFn,
+    validate_fn: ValidateFn,
+    is_duplicate: Optional[Callable[[dict[str, Any]], bool]],
+    on_accept: Optional[Callable[[dict[str, Any]], None]],
+    accepted: list[dict[str, Any]],
+    reject: Callable[[dict[str, Any], Any], None],
+) -> None:
+    """Generate one candidate and judge it."""
+    try:
+        row = generate_fn()
+    except GenerationAbort:
+        raise
+    except Exception as exc:  # noqa: BLE001  treat generate errors as rejects
+        reject({"error": str(exc), "_generate_failed": True}, exc)
+        return
+    if row is None:
+        return
+    if is_duplicate is not None and is_duplicate(row):
+        return
+    try:
+        ok = bool(validate_fn(row))
+    except Exception as exc:  # noqa: BLE001
+        row = dict(row)
+        row["_validate_error"] = str(exc)
+        reject(row, exc)
+        return
+    if not ok:
+        reject(row, None)
+        return
+    accepted.append(row)
+    if on_accept is not None:
+        on_accept(row)

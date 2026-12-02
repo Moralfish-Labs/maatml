@@ -134,10 +134,26 @@ use a distinct sample ID for each candidate.
 
 Core runs `build_gated_corpus(generate_fn, validate_fn, target_n=…)` and
 appends accepted rows to `dataset.seed_samples`, skipping rows already in the
-corpus (matched by `sample_id` or content). Returning `None` means "no
-candidate this time" and costs one attempt; raising is recorded as a rejected
-row. Raise `maatml.data.gated.GenerationAbort` to stop the run immediately
-(the teacher client does this after five consecutive request failures).
+corpus (matched by `sample_id` or content) before they are validated.
+Returning `None` means "no candidate this time" and costs one attempt; raising
+is recorded as a rejected row. Raise `maatml.data.gated.GenerationAbort` to
+stop the run immediately (the teacher client does this after five consecutive
+request failures); the rows accepted so far stay on disk for `--resume`.
+
+A generator whose candidates are expensive can skip the ones already judged.
+Declare either keyword and datagen passes it (`**kwargs` alone does not opt
+in):
+
+```python
+@register_generator("my_task")
+def my_generator(model_def, *, seed=0, existing_ids=frozenset(), rejected_ids=frozenset()):
+    ...
+```
+
+`existing_ids` holds the `sample_id`s already in the output (when appending)
+and kept by a resumed run; `rejected_ids` holds the ones the run being resumed
+rejected. A generator that would make the same candidate again for the same
+seed should skip both.
 
 Stamp a `family` (or whatever `dataset.group_by` names) on generated rows.
 Rows that share one group key cannot be split, so a corpus where every row
