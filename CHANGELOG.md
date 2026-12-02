@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.5] - 2026-12-02
+
 ### Added
 
 - A `maatml datagen` generator can raise `maatml.data.gated.GeneratorExhausted`
