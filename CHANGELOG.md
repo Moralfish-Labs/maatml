@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.7] - 2026-12-03
+
 ### Changed
 
 - `maatml runs --adopt` compares training recipes when the definition changed
