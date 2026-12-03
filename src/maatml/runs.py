@@ -313,6 +313,73 @@ def spec_fingerprint(model_def: ModelDefinition) -> str:
     return _spec_hash(spec)
 
 
+#: What only measures, names or releases a run, never what it learns or which
+#: checkpoint it ships: the release version and description, the floors and the
+#: population they were derived on (``gates derive --write`` rewrites them after
+#: training), what an evaluate reports and keeps, and the held-out populations a
+#: run never trains on. ``None`` drops the whole key; a set drops those subkeys.
+#: The predictor, validator and metrics stay: ``select_by`` and preference data
+#: use them while a run trains.
+MEASUREMENT_ONLY_KEYS: dict[str, Optional[frozenset[str]]] = {
+    "version": None,
+    "description": None,
+    "evaluation": frozenset(
+        {"gates", "gates_benchmark", "slices", "cache_predictions", "batch_size"}
+    ),
+    "smoke": frozenset({"gates"}),
+    "dataset": frozenset({"benchmark_samples", "benchmark_where", "blind_samples"}),
+}
+
+
+def training_recipe(spec: dict[str, Any]) -> dict[str, Any]:
+    """A model definition without what only measures, names or releases a run.
+
+    Two definitions with the same training recipe train the same run: a run
+    packed before its floors were derived, its benchmark narrowed or its
+    release version raised still describes the model this folder trains.
+    """
+    recipe = {k: v for k, v in spec.items() if k != "model_dir"}
+    for key, inner in MEASUREMENT_ONLY_KEYS.items():
+        if inner is None:
+            recipe.pop(key, None)
+        elif isinstance(recipe.get(key), dict):
+            recipe[key] = {k: v for k, v in recipe[key].items() if k not in inner}
+    for section in ("training", "smoke"):
+        if isinstance(recipe.get(section), dict):
+            recipe[section] = {
+                k: v for k, v in recipe[section].items() if k not in RUNTIME_ONLY_TRAINING_KEYS
+            }
+    return recipe
+
+
+def _is_unset(value: Any) -> bool:
+    return value is None or value == {} or value == []
+
+
+def _differences(packed: Any, here: Any, prefix: str = "") -> list[str]:
+    if isinstance(packed, dict) and isinstance(here, dict):
+        out: list[str] = []
+        for key in sorted(set(packed) | set(here)):
+            name = f"{prefix}.{key}" if prefix else str(key)
+            if key not in packed or key not in here:
+                # A key one maatml version dumps at its default and another
+                # does not dump at all is the same recipe.
+                if not _is_unset(packed.get(key)) or not _is_unset(here.get(key)):
+                    out.append(name)
+                continue
+            out.extend(_differences(packed[key], here[key], name))
+        return out
+    return [] if packed == here else [prefix or "(definition)"]
+
+
+def training_recipe_differences(
+    packed_spec: dict[str, Any], model_def: ModelDefinition
+) -> list[str]:
+    """Dotted keys whose training value differs between a packed run's spec and this folder."""
+    here = training_recipe(model_def.model_dump(mode="json", exclude={"model_dir"}))
+    return _differences(training_recipe(packed_spec), here)
+
+
 def recipe_matches(model_def: ModelDefinition, recorded: Optional[str]) -> bool:
     """Whether ``recorded`` names this folder's recipe. Bundles packed before
     0.20.2 recorded the hash of the whole definition, runtime keys included,

@@ -305,6 +305,14 @@ trainers backed by the `maatml.rollout_env/1` protocol (see
   (`dataloader_workers`, `disable_tqdm`, `logging_steps`, `report_to`,
   `checkpoint_snapshots`), so a run trained with
   `--set training.dataloader_workers=0` still adopts into the folder it came
-  from.
+  from. When the definition changed since the run was packed, adopt compares
+  the training recipe the run recorded in `run_metadata.json` with this
+  folder's, leaving out what only measures, names or releases a run: `version`,
+  `description`, `evaluation.gates`, `gates_benchmark`, `slices`,
+  `cache_predictions` and `batch_size`, `smoke.gates`, and the
+  `benchmark_samples`, `benchmark_where` and `blind_samples` populations. A run
+  packed before its floors were derived, its benchmark narrowed or its version
+  raised adopts, and its record says so (`adopted_from.training_recipe_only`);
+  any other difference is refused and named.
 - `sweep` records a failed trial and keeps going, then exits non-zero. It ranks
   only trials that reported the metric being ranked.

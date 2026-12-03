@@ -8,6 +8,19 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Changed
+
+- `maatml runs --adopt` compares training recipes when the definition changed
+  since the run was packed. It reads the spec the run recorded in
+  `run_metadata.json` and leaves out what only measures, names or releases a
+  run: `version`, `description`, `evaluation.gates`, `gates_benchmark`,
+  `slices`, `cache_predictions` and `batch_size`, `smoke.gates`, and the
+  `benchmark_samples`, `benchmark_where` and `blind_samples` populations. A run
+  packed before its floors were derived, its benchmark narrowed or its release
+  version raised adopts without `--force`, and its record carries
+  `adopted_from.training_recipe_only` and the packed identity. Any other
+  difference is refused, and the refusal names the keys.
+
 ## [0.21.6] - 2026-12-03
 
 ### Added

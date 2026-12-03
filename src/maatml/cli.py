@@ -1519,6 +1519,13 @@ def cmd_runs(
                 assert adopt is not None
                 rec = adopt_bundle(md, adopt, force=force)
                 console.print(f"[green]adopted[/] {rec.run_id} -> {rec.out_dir}")
+                origin = rec.adopted_from or {}
+                if origin.get("training_recipe_only"):
+                    console.print(
+                        f"[yellow]note[/] packed as {origin.get('identity')} under model.yml "
+                        f"{str(origin.get('spec_hash'))[:12]}; only what measures, names or "
+                        "releases the run differs, so its training recipe is this folder's"
+                    )
         except BundleError as exc:
             console.print(f"[red]runs refused[/] {exc}")
             raise typer.Exit(code=1) from exc

@@ -21,7 +21,14 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .config import ModelDefinition
-from .runs import RunRecord, _append_record, get_run, recipe_matches, spec_fingerprint
+from .runs import (
+    RunRecord,
+    _append_record,
+    get_run,
+    recipe_matches,
+    spec_fingerprint,
+    training_recipe_differences,
+)
 from .utils.io import sha256_file
 
 BUNDLE_KIND = "maatml.run_bundle/1"
@@ -138,6 +145,32 @@ def _safe_member(member: tarfile.TarInfo) -> bool:
     )
 
 
+def packed_run_spec(bundle: Path, manifest: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The model definition the packed run trained under (``run/run_metadata.json``).
+
+    Held to the manifest's hash before it is read, like every file adopt writes.
+    """
+    name = "run/run_metadata.json"
+    expected = {f["path"]: f["sha256"] for f in manifest.get("files", [])}.get(name)
+    if expected is None:
+        return None
+    with tarfile.open(bundle, "r:gz") as tar:
+        try:
+            source = tar.extractfile(name)
+        except KeyError:
+            return None
+        if source is None:
+            return None
+        data = source.read()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise BundleError(f"{bundle.name}: {name} does not match its manifest hash")
+    try:
+        spec = json.loads(data).get("spec")
+    except (ValueError, AttributeError):
+        return None
+    return spec if isinstance(spec, dict) else None
+
+
 def adopt_bundle(model_def: ModelDefinition, bundle: Path, *, force: bool = False) -> RunRecord:
     """Unpack a bundle into this model folder and append its record."""
     bundle = Path(bundle)
@@ -146,17 +179,36 @@ def adopt_bundle(model_def: ModelDefinition, bundle: Path, *, force: bool = Fals
     manifest = read_bundle_manifest(bundle)
     run_id = str(manifest["run_id"])
     here = spec_fingerprint(model_def)
-    if manifest.get("identity") != model_def.identity and not force:
+    packed_identity = str(manifest.get("identity"))
+    same_recipe = recipe_matches(model_def, manifest.get("spec_hash"))
+    training_only = False
+    if not force and packed_identity.rpartition("@")[0] != model_def.name:
         raise BundleError(
-            f"{bundle.name} was packed for {manifest.get('identity')}, this folder is "
+            f"{bundle.name} was packed for {packed_identity}, this folder is "
             f"{model_def.identity}; pass --force to adopt it anyway"
         )
-    if not recipe_matches(model_def, manifest.get("spec_hash")) and not force:
-        raise BundleError(
-            f"{bundle.name} was packed under model.yml {str(manifest.get('spec_hash'))[:12]}, "
-            f"this folder is {here[:12]}: the recipe differs, so the evidence would describe "
-            "another model. Pass --force to adopt it anyway; the record keeps the packed hash."
-        )
+    if not force and not (same_recipe and packed_identity == model_def.identity):
+        # The definition changed since the run was packed. Floors derived,
+        # a benchmark narrowed or a release version raised do not change what
+        # the run learned, so its training recipe decides.
+        packed_spec = packed_run_spec(bundle, manifest)
+        if packed_spec is None:
+            raise BundleError(
+                f"{bundle.name} was packed under model.yml {str(manifest.get('spec_hash'))[:12]}, "
+                f"this folder is {here[:12]}: the recipe differs and the bundle carries no "
+                "run_metadata.json spec to compare training recipes with. Pass --force to adopt "
+                "it anyway; the record keeps the packed hash."
+            )
+        differences = training_recipe_differences(packed_spec, model_def)
+        if differences:
+            shown = ", ".join(differences[:8]) + (" ..." if len(differences) > 8 else "")
+            raise BundleError(
+                f"{bundle.name} was packed under model.yml {str(manifest.get('spec_hash'))[:12]}, "
+                f"this folder is {here[:12]}: the recipe differs in what the run learns "
+                f"({shown}), so the evidence would describe another model. Pass --force to "
+                "adopt it anyway; the record keeps the packed hash."
+            )
+        training_only = True
     run_dir = Path(model_def.checkpoints_dir) / run_id
     if run_dir.exists() and any(run_dir.iterdir()) and not force:
         raise BundleError(f"{run_dir} already exists; pass --force to overwrite its files")
@@ -193,6 +245,11 @@ def adopt_bundle(model_def: ModelDefinition, bundle: Path, *, force: bool = Fals
         "spec_hash": manifest.get("spec_hash"),
         "forced": bool(force),
     }
+    if training_only:
+        # Same training recipe under a definition that measures, names or
+        # releases it differently; the record says which definition it came from.
+        payload["adopted_from"]["training_recipe_only"] = True
+        payload["adopted_from"]["identity"] = packed_identity
     record = RunRecord(**payload)
     _append_record(model_def, record)
     return record

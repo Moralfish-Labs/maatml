@@ -211,6 +211,81 @@ def test_a_bundle_packed_before_runtime_keys_left_the_fingerprint_still_adopts(
     assert adopt_bundle(home_md, bundle).adopted_from["forced"] is False
 
 
+def _with_spec(mdir: Path, run_id: str = "run-a") -> None:
+    """run_metadata.json as training writes it: the definition the run trained under."""
+    md = load_model_def(mdir, load_plugins=False)
+    meta = md.checkpoints_dir / run_id / "run_metadata.json"
+    payload = json.loads(meta.read_text())
+    payload["spec"] = md.model_dump(mode="json", exclude={"model_dir"})
+    meta.write_text(json.dumps(payload))
+
+
+def _remeasured(mdir: Path) -> None:
+    """Floors derived again, a narrower benchmark, a cache kept, a new release version."""
+    text = (mdir / "model.yml").read_text()
+    text = text.replace("version: 0.1.0", "version: 0.3.0")
+    text = text.replace(
+        "  gates:\n    output_nonempty_rate: 0.5\n",
+        "  gates:\n    output_nonempty_rate: 0.9\n  gates_benchmark: abc\n"
+        "  cache_predictions: true\n  slices: [language]\n",
+    )
+    text = text.replace(
+        "  seed_samples: datasets/samples/seed_samples.jsonl\n",
+        "  seed_samples: datasets/samples/seed_samples.jsonl\n"
+        "  benchmark_samples: datasets/samples/bench.jsonl\n"
+        "  benchmark_where: {language: [en, ar]}\n",
+    )
+    (mdir / "model.yml").write_text(text)
+
+
+def test_a_run_whose_training_recipe_is_this_folders_adopts_without_force(
+    tmp_path: Path,
+) -> None:
+    origin = _folder(tmp_path, "origin")
+    _trained(origin)
+    _with_spec(origin)
+    bundle = pack_run(load_model_def(origin, load_plugins=False), "run-a", out=tmp_path)
+
+    home = _folder(tmp_path, "home")
+    _remeasured(home)
+    home_md = load_model_def(home, load_plugins=False)
+    assert home_md.identity == "travel@0.3.0"
+    rec = adopt_bundle(home_md, bundle)
+    assert rec.adopted_from["forced"] is False
+    assert rec.adopted_from["training_recipe_only"] is True
+    assert rec.adopted_from["identity"] == "travel@0.1.0"
+    assert rec.identity == "travel@0.1.0"
+    assert get_run(home_md, "run-a") is not None
+
+
+def test_a_run_that_learned_under_another_recipe_is_refused_by_name(tmp_path: Path) -> None:
+    origin = _folder(tmp_path, "origin")
+    _trained(origin)
+    _with_spec(origin)
+    bundle = pack_run(load_model_def(origin, load_plugins=False), "run-a", out=tmp_path)
+
+    other = _folder(tmp_path, "other", lr="5e-5")
+    _remeasured(other)
+    other_md = load_model_def(other, load_plugins=False)
+    with pytest.raises(
+        BundleError, match=r"differs in what the run learns \(training\.learning_rate\)"
+    ):
+        adopt_bundle(other_md, bundle)
+    assert list_runs(other_md) == []
+
+
+def test_cli_adopt_says_when_only_the_measurement_changed(tmp_path: Path) -> None:
+    origin = _folder(tmp_path, "origin")
+    _trained(origin)
+    _with_spec(origin)
+    bundle = pack_run(load_model_def(origin, load_plugins=False), "run-a", out=tmp_path)
+    home = _folder(tmp_path, "home")
+    _remeasured(home)
+    result = runner.invoke(app, ["runs", str(home), "--adopt", str(bundle)])
+    assert result.exit_code == 0, result.output
+    assert "packed as travel@0.1.0" in result.output
+
+
 def test_adopt_checks_every_file_against_the_manifest(tmp_path: Path) -> None:
     origin = _folder(tmp_path, "origin")
     _trained(origin)
@@ -232,3 +307,16 @@ def test_adopt_checks_every_file_against_the_manifest(tmp_path: Path) -> None:
         pass
     with pytest.raises(BundleError, match="not a maatml run bundle"):
         adopt_bundle(load_model_def(home, load_plugins=False), not_a_bundle)
+
+
+def test_a_key_an_older_maatml_did_not_dump_is_not_a_recipe_difference(tmp_path: Path) -> None:
+    from maatml.runs import training_recipe_differences
+
+    md = load_model_def(_folder(tmp_path, "home"), load_plugins=False)
+    spec = md.model_dump(mode="json", exclude={"model_dir"})
+    unset = [key for key, value in spec.items() if value in (None, {}, [])]
+    assert unset, "the definition dumps some keys at their defaults"
+    older = {key: value for key, value in spec.items() if key not in unset}
+    assert training_recipe_differences(older, md) == []
+    older["training"] = {**older["training"], "learning_rate": 0.5}
+    assert training_recipe_differences(older, md) == ["training.learning_rate"]

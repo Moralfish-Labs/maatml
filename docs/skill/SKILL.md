@@ -45,7 +45,7 @@ maatml run  <model-dir> --smoke      # same walk, smoke tier
 maatml plan <model-dir>              # what is stale and why (= run --dry-run)
 maatml runs <model-dir> [--compare]  # what has been recorded
 maatml runs <model-dir> --pack RUN   # the run, its evidence and its record, in one tar
-maatml runs <model-dir> --adopt B    # unpack a bundle here; refuses another recipe
+maatml runs <model-dir> --adopt B    # unpack a bundle here; refuses another training recipe
 maatml report <model-dir>            # runs, floors with derivation, slices, seeds, spends
 maatml rollout <model-dir> --env line_world --tasks '{"count": 50}' --label
 ```
