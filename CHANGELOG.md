@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.6] - 2026-12-03
+
 ### Added
 
 - `dataset.benchmark_where` gates a model on part of its benchmark:

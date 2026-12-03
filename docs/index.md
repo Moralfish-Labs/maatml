@@ -70,7 +70,7 @@ validators, and metrics.
 
 ## Release boundary
 
-These docs describe **0.21.5**, including plugin packages installed per model folder, served-model parity, reasoning-span
+These docs describe **0.21.6**, including plugin packages installed per model folder, served-model parity, reasoning-span
 loss masking, free-text rollouts, filtered imitation, environment-verified GRPO,
 spec-checked adapter export,
 regular-expression LoRA targets, processor-aware SFT trainers,
