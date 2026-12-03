@@ -34,6 +34,7 @@ maatml prepare  <model-dir>          # train/val/test splits (+ optional dataset
 maatml train    <model-dir>          # LoRA / QLoRA / full / DPO / ORPO / filtered_imitation / grpo / vision / VLM
 maatml evaluate <model-dir> --gate   # validator + metrics + gates, non-zero on failure (local or served_http)
 maatml evaluate <model-dir> --split val --cache --set evaluation.score_thresh=0.05   # sweep input
+maatml evaluate <model-dir> --gate --rescore RUN   # re-gate RUN's cache on the split as prepared now
 maatml export   <model-dir> --format gguf   # safetensors | gguf | mlx | adapter | onnx
 maatml verify   <export-dir>         # sha256 + unlisted-file check against manifest.json
 maatml serve    <model-dir>

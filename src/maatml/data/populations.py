@@ -16,7 +16,14 @@ dataset:
     val: ["camera:G339"]
     benchmark: ["camera:G341", "camera:G421"]
   blind_samples: datasets/samples/blind_v001.jsonl
+  benchmark_where: {family: [en, ar]}     # gate on these benchmark rows only
 ```
+
+``benchmark_where`` keeps the ``benchmark_samples`` rows whose fields hold one
+of the listed values and leaves the rest out of every split. The filter is
+part of the benchmark version, so floors derived on the whole file never pass
+for the narrower population, and a model can name the population it ships for
+(two of three languages, say) without a hand-edited copy of the benchmark.
 """
 
 from __future__ import annotations
@@ -61,6 +68,48 @@ class Pin:
     def matches(self, row: dict[str, Any]) -> bool:
         raw = row.get(self.field_name)
         return raw is not None and str(raw) == self.value
+
+
+@dataclass(frozen=True)
+class BenchmarkWhere:
+    """The benchmark rows a model is gated on: each field must hold one of its values."""
+
+    fields: tuple[tuple[str, tuple[str, ...]], ...]
+
+    def matches(self, row: dict[str, Any]) -> bool:
+        for name, values in self.fields:
+            raw = row.get(name)
+            if raw is None or str(raw) not in values:
+                return False
+        return True
+
+    def lines(self) -> list[str]:
+        """One ``field=v1,v2`` line per field, sorted: what the benchmark version hashes."""
+        return [f"{name}={','.join(values)}" for name, values in self.fields]
+
+    def as_dict(self) -> dict[str, list[str]]:
+        return {name: list(values) for name, values in self.fields}
+
+
+def resolve_benchmark_where(cfg: dict[str, Any]) -> Optional[BenchmarkWhere]:
+    spec = cfg.get("benchmark_where")
+    if spec is None:
+        return None
+    if not isinstance(spec, dict) or not spec:
+        raise PopulationError(
+            "dataset.benchmark_where must map a row field to a value or a list of values"
+        )
+    fields: list[tuple[str, tuple[str, ...]]] = []
+    for name, raw in spec.items():
+        values = raw if isinstance(raw, list) else [raw]
+        if not values or not all(
+            isinstance(v, (str, int)) and not isinstance(v, bool) for v in values
+        ):
+            raise PopulationError(
+                f"dataset.benchmark_where.{name} must be a value or a non-empty list of values"
+            )
+        fields.append((str(name), tuple(sorted({str(v) for v in values}))))
+    return BenchmarkWhere(fields=tuple(sorted(fields)))
 
 
 def resolve_isolation(cfg: dict[str, Any]) -> Optional[Isolation]:
@@ -261,16 +310,27 @@ def row_identity(row: dict[str, Any]) -> str:
     return _row_identity(row)
 
 
-def benchmark_version(rows: Iterable[dict[str, Any]], pins: Iterable[Pin]) -> str:
-    """Order-insensitive content hash of the benchmark rows plus the pins that built it."""
-    return benchmark_version_from_identities(sorted(_row_identity(row) for row in rows), pins)
+def benchmark_version(
+    rows: Iterable[dict[str, Any]],
+    pins: Iterable[Pin],
+    where: Optional[BenchmarkWhere] = None,
+) -> str:
+    """Order-insensitive hash of the benchmark rows plus the pins and filter that built it."""
+    return benchmark_version_from_identities(
+        sorted(_row_identity(row) for row in rows), pins, where
+    )
 
 
-def benchmark_version_from_identities(identities: Iterable[str], pins: Iterable[Pin]) -> str:
+def benchmark_version_from_identities(
+    identities: Iterable[str],
+    pins: Iterable[Pin],
+    where: Optional[BenchmarkWhere] = None,
+) -> str:
     """``benchmark_version`` over row identities already in sorted order.
 
     Lets a caller that cannot hold the rows sort their identities elsewhere
-    (an external merge sort) and still arrive at the same hash.
+    (an external merge sort) and still arrive at the same hash. Without a
+    ``where`` the hash is the one earlier versions wrote.
     """
     h = hashlib.sha256()
     for identity in identities:
@@ -278,6 +338,9 @@ def benchmark_version_from_identities(identities: Iterable[str], pins: Iterable[
         h.update(b"\n")
     for pin in sorted((p.population, p.label) for p in pins):
         h.update(f"pin {pin[0]} {pin[1]}".encode("utf-8"))
+        h.update(b"\n")
+    for line in where.lines() if where is not None else []:
+        h.update(f"where {line}".encode("utf-8"))
         h.update(b"\n")
     return h.hexdigest()
 
@@ -325,6 +388,8 @@ def write_benchmark_state(
     benchmark_path: Optional[Path],
     pins: Iterable[Pin],
     isolation: Optional[Isolation],
+    where: Optional[BenchmarkWhere] = None,
+    excluded: int = 0,
 ) -> Path:
     payload = {
         "kind": BENCHMARK_KIND,
@@ -339,6 +404,9 @@ def write_benchmark_state(
             else None
         ),
     }
+    if where is not None:
+        payload["where"] = where.as_dict()
+        payload["excluded"] = excluded
     return write_json_atomic(benchmark_state_path(prepared_dir), payload)
 
 

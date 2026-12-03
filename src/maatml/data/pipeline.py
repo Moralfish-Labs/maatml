@@ -30,10 +30,12 @@ from .attribution import (
     write_corpus_lock,
 )
 from .populations import (
+    PopulationError,
     apply_pins,
     benchmark_version,
     check_isolation,
     refuse_in_place_benchmark_change,
+    resolve_benchmark_where,
     resolve_isolation,
     resolve_pins,
     write_benchmark_state,
@@ -391,6 +393,20 @@ def prepare_rows(
     locks non-row evidence without interpreting it as JSONL.
     """
     cfg = get_dataset_cfg(model_def)
+    where = resolve_benchmark_where(cfg)
+    excluded = 0
+    if where is not None:
+        if not benchmark_rows:
+            raise PopulationError(
+                "dataset.benchmark_where needs dataset.benchmark_samples rows to filter"
+            )
+        kept = [row for row in benchmark_rows if where.matches(row)]
+        excluded = len(benchmark_rows) - len(kept)
+        if not kept:
+            raise PopulationError(
+                f"dataset.benchmark_where {where.as_dict()} matches no benchmark_samples row"
+            )
+        benchmark_rows = kept
     _check_chat_rows(
         {"seed": seed_rows, "benchmark": benchmark_rows, "blind": blind_rows, "train": train_rows}
     )
@@ -523,7 +539,7 @@ def prepare_rows(
     # After benchmark pinning: test may be non-empty only because of it.
     _warn_on_empty_splits(by_split, n_groups=len(group_assignment))
 
-    version = benchmark_version(by_split[Split.test], pins)
+    version = benchmark_version(by_split[Split.test], pins, where)
     write_benchmark_state(
         out,
         version=version,
@@ -531,6 +547,8 @@ def prepare_rows(
         benchmark_path=Path(benchmark_label) if benchmark_label else None,
         pins=pins,
         isolation=isolation,
+        where=where,
+        excluded=excluded,
     )
 
     paths = {split.value: str(_write_split(rows, out, split)) for split, rows in by_split.items()}
@@ -589,6 +607,8 @@ def prepare_rows(
         "split_counts": split_counts,
         "degenerate_group": degenerate_key,
         "benchmark_version": version,
+        "benchmark_where": where.as_dict() if where is not None else None,
+        "benchmark_excluded": excluded,
         "pins": pinned,
         "blind_rows": len(blind_rows or []),
         "corpus_lock": lock_sha,

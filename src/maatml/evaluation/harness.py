@@ -25,7 +25,14 @@ from ..registry import METRICS, PREDICTORS, VALIDATORS, discover_plugins
 from ..utils.io import iter_jsonl, read_json, sha256_file, write_json
 from ..validation.base import ValidationResult
 from .pathologies import PATHOLOGIES_KEY, detect_pathologies, normalize_plugin_pathologies
-from .predictions import prediction_row, predictions_path, write_predictions
+from .predictions import (
+    PredictionsError,
+    cached_result,
+    prediction_row,
+    predictions_path,
+    read_predictions,
+    write_predictions,
+)
 from .stats import wilson_lower
 
 console = Console()
@@ -771,6 +778,102 @@ def select_rows(path: Path, where: dict[str, str]) -> tuple[list[dict], str, str
     return rows, selected.hexdigest(), whole.hexdigest(), total
 
 
+def failure_record(item: RowEval, request_field: str) -> dict[str, Any]:
+    """The report's view of one failing row: its input, the output, the errors."""
+    row = item.row
+    input_val = row.get(request_field, row.get("request"))
+    input_preview: Any = input_val[:500] if isinstance(input_val, str) else input_val
+    return {
+        "sample_id": row.get("sample_id"),
+        "category": row.get("category"),
+        "request": input_preview,
+        request_field: input_preview,
+        "raw_output": item.gen_text[:1500],
+        "errors": [
+            {
+                "layer": e.layer,
+                "code": e.code,
+                "message": e.message,
+                "location": e.location,
+                "hint": e.hint,
+            }
+            for e in item.result.errors
+        ],
+    }
+
+
+def rescored_rows(
+    cache_path: Path, rows: list[dict], *, drop_fields: Sequence[str]
+) -> tuple[list[RowEval], dict[str, Any]]:
+    """Every split row's cached prediction and verdict, matched by ``sample_id``.
+
+    The cache may hold more rows than the split (a benchmark narrowed by
+    ``dataset.benchmark_where``), never fewer: a row it lacks was never
+    measured, so the re-score is refused rather than reported over part of
+    the population. A cached row whose fields differ from the split's answers
+    a different question and is refused too.
+    """
+    header, entries = read_predictions(cache_path)
+    name = cache_path.name
+    cached: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        sample_id = entry.get("sample_id")
+        if sample_id is None:
+            raise PredictionsError(f"{name}: a cached row has no sample_id to match it by")
+        if str(sample_id) in cached:
+            raise PredictionsError(f"{name}: sample_id {sample_id!r} is cached twice")
+        cached[str(sample_id)] = entry
+    dropped = set(drop_fields)
+    seen: set[str] = set()
+    missing: list[str] = []
+    results: list[RowEval] = []
+    for row in rows:
+        sample_id = row.get("sample_id")
+        if sample_id is None:
+            raise PredictionsError("a split row has no sample_id; a re-score matches rows by it")
+        if str(sample_id) in seen:
+            raise PredictionsError(f"the split holds sample_id {sample_id!r} twice")
+        seen.add(str(sample_id))
+        hit = cached.get(str(sample_id))
+        if hit is None:
+            missing.append(str(sample_id))
+            continue
+        cached_row = hit.get("row") or {}
+        changed = sorted(
+            key for key, value in row.items() if key not in dropped and cached_row.get(key) != value
+        )
+        if changed:
+            raise PredictionsError(
+                f"{name}: row {sample_id!r} changed since it was cached "
+                f"({', '.join(changed)}); its prediction answers a different row"
+            )
+        results.append(
+            RowEval(
+                # Fields the predictor stamped on the row during the evaluate
+                # stay, so metrics read the row they read then.
+                row={**cached_row, **row},
+                gen_text=str(hit.get("output") or ""),
+                result=cached_result(hit, where=f"{name}: {sample_id}"),
+                latency_ms=float(hit.get("latency_ms") or 0.0),
+                prediction_context=dict(hit.get("prediction_context") or {}),
+            )
+        )
+    if missing:
+        raise PredictionsError(
+            f"{len(missing)} of {len(rows)} split rows are not in {name} "
+            f"(first: {', '.join(missing[:5])}); a re-score reads measured rows only, "
+            "so evaluate the run again with --cache"
+        )
+    source = {
+        "cache": name,
+        "report": header.get("report"),
+        "split_sha256": header.get("split_sha256"),
+        "cached_rows": len(entries),
+        "rows_used": len(results),
+    }
+    return results, source
+
+
 def run_evaluation(
     *,
     checkpoint_dir: Path,
@@ -800,6 +903,7 @@ def run_evaluation(
     overrides: Optional[dict[str, Any]] = None,
     batch_size: int = 1,
     where: Optional[dict[str, str]] = None,
+    rescore_cache: Optional[Path] = None,
 ) -> Report:
     """Run the shared eval loop and write a :class:`Report` JSON.
 
@@ -821,7 +925,10 @@ def run_evaluation(
     batch size, with a warning. ``where`` keeps only the rows whose fields
     equal every given value (see :func:`select_rows`); the population is then
     those rows, so ``split_sha256`` hashes them and the file's own hash is
-    recorded beside the filter.
+    recorded beside the filter. ``rescore_cache`` builds the report from an
+    earlier evaluate's predictions cache instead of running the predictor and
+    the validator (see :func:`rescored_rows`): the split's rows are matched to
+    it by ``sample_id`` and the report records where its verdicts came from.
     """
     discover_plugins()
 
@@ -860,89 +967,6 @@ def run_evaluation(
     if limit is not None and limit > 0:
         rows = rows[:limit]
 
-    target_device = resolve_device(device)
-
-    pred_obj = _resolve_callable("predictor", predictor, PREDICTORS)
-    if isinstance(pred_obj, type):
-        pred_obj = pred_obj()
-
-    resolved_schema = None
-    resolved_contracts = None
-    resolved_prompt = None
-    try:
-        resolved_schema = resolve_eval_asset(
-            "schema",
-            model_def=model_def,
-            checkpoint_dir=checkpoint_dir,
-            filenames=(
-                "schema.json",
-                "jcl_validation_schema.json",
-                "spool_interpretation_schema.json",
-            ),
-            explicit=schema_path,
-        )
-    except DeclaredAssetMissing:
-        # Declared and missing is a config error, not an absent optional asset.
-        raise
-    except FileNotFoundError:
-        # Causal-SFT / no-validator paths may omit schema.
-        resolved_schema = None
-
-    try:
-        resolved_contracts = resolve_eval_asset(
-            "contracts",
-            model_def=model_def,
-            checkpoint_dir=checkpoint_dir,
-            filenames=("node_contracts.json",),
-            explicit=contracts_path,
-        )
-    except DeclaredAssetMissing:
-        raise
-    except FileNotFoundError:
-        resolved_contracts = None
-
-    try:
-        resolved_prompt = resolve_eval_asset(
-            "prompt_spec",
-            model_def=model_def,
-            checkpoint_dir=checkpoint_dir,
-            filenames=("prompt_spec.json",),
-            explicit=prompt_spec_path,
-        )
-    except DeclaredAssetMissing:
-        raise
-    except FileNotFoundError:
-        resolved_prompt = None
-
-    setup = getattr(pred_obj, "setup", None)
-    if callable(setup):
-        setup(
-            checkpoint_dir,
-            model_def=model_def,
-            device=target_device,
-            max_input_tokens=max_input_tokens,
-            schema_path=resolved_schema,
-            contracts_path=resolved_contracts,
-            prompt_spec_path=resolved_prompt,
-        )
-
-    validate_fn: Callable[..., ValidationResult] = resolve_validator(validator)
-    try:
-        context_parameter = inspect.signature(validate_fn).parameters.get("prediction_context")
-    except (TypeError, ValueError):
-        context_parameter = None
-    accepts_prediction_context = context_parameter is not None and context_parameter.kind in (
-        inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        inspect.Parameter.KEYWORD_ONLY,
-    )
-    # A real validator (name or callable) needs a schema when declared; the
-    # noop path does not. Contracts are optional and task-specific.
-    if validator is not None and resolved_schema is None:
-        raise FileNotFoundError(
-            "Evaluator requires a schema file. Set data/dataset.schema in "
-            "model.yml, pass schema_path=, or place schema.json under the checkpoint."
-        )
-
     metrics_names = (
         [str(m) for m in metrics_fn]
         if isinstance(metrics_fn, (list, tuple))
@@ -950,133 +974,204 @@ def run_evaluation(
     )
     metrics_callables = _resolve_metrics(metrics_fn)
 
-    row_results: list[RowEval] = []
-    failures: list[dict] = []
-    timings: list[float] = []
-
     request_field = "request"
     if model_def is not None:
         cfg = get_dataset_cfg(model_def)
         request_field = str(cfg.get("request_field") or cfg.get("raw_field") or "request")
 
-    predict = pred_obj.predict if hasattr(pred_obj, "predict") else pred_obj
-    predict_batch = getattr(pred_obj, "predict_batch", None)
-    batch_size = max(1, int(batch_size))
-    if batch_size > 1 and not callable(predict_batch):
-        console.print(
-            f"[yellow]warning[/] batch_size={batch_size} but the predictor has no "
-            "predict_batch(rows); evaluating one row at a time"
+    row_results: list[RowEval] = []
+    timings: list[float] = []
+    pred_obj: Any = None
+    rescored_from: Optional[dict[str, Any]] = None
+    if rescore_cache is not None:
+        # A re-score reads what the predictor said and what the validator decided;
+        # it loads no checkpoint and runs neither, so every verdict is the measured one.
+        row_results, rescored_from = rescored_rows(
+            Path(rescore_cache), rows, drop_fields=(request_field, "request")
         )
-        batch_size = 1
-    if batch_size > 1 and callable(getattr(pred_obj, "prediction_context", None)):
-        raise ValueError("prediction_context(row) requires batch_size=1 to bind each observation")
+        timings = [item.latency_ms for item in row_results]
+    else:
+        target_device = resolve_device(device)
 
-    def _sync() -> None:
-        if target_device.type == "mps":
-            import torch
+        pred_obj = _resolve_callable("predictor", predictor, PREDICTORS)
+        if isinstance(pred_obj, type):
+            pred_obj = pred_obj()
 
-            torch.mps.synchronize()
-        elif target_device.type == "cuda":
-            import torch
+        resolved_schema = None
+        resolved_contracts = None
+        resolved_prompt = None
+        try:
+            resolved_schema = resolve_eval_asset(
+                "schema",
+                model_def=model_def,
+                checkpoint_dir=checkpoint_dir,
+                filenames=(
+                    "schema.json",
+                    "jcl_validation_schema.json",
+                    "spool_interpretation_schema.json",
+                ),
+                explicit=schema_path,
+            )
+        except DeclaredAssetMissing:
+            # Declared and missing is a config error, not an absent optional asset.
+            raise
+        except FileNotFoundError:
+            # Causal-SFT / no-validator paths may omit schema.
+            resolved_schema = None
 
-            torch.cuda.synchronize()
+        try:
+            resolved_contracts = resolve_eval_asset(
+                "contracts",
+                model_def=model_def,
+                checkpoint_dir=checkpoint_dir,
+                filenames=("node_contracts.json",),
+                explicit=contracts_path,
+            )
+        except DeclaredAssetMissing:
+            raise
+        except FileNotFoundError:
+            resolved_contracts = None
 
-    # Evaluation generates once per row and writes its report at the end, so
-    # without this it is a silent half hour that looks identical to a hang -
-    # and the only honest answer to "how much longer" is to wait and see.
-    # Printed on its own line rather than redrawn in place: this output is read
-    # through a pipe as often as at a terminal, and a carriage-return bar
-    # arrives there as one unbroken line that says nothing until it ends.
-    total = len(rows)
-    every = max(1, total // 20)
+        try:
+            resolved_prompt = resolve_eval_asset(
+                "prompt_spec",
+                model_def=model_def,
+                checkpoint_dir=checkpoint_dir,
+                filenames=("prompt_spec.json",),
+                explicit=prompt_spec_path,
+            )
+        except DeclaredAssetMissing:
+            raise
+        except FileNotFoundError:
+            resolved_prompt = None
 
-    def _chunks() -> Any:
-        """(index of the chunk's last row, rows, outputs, ms per row)."""
-        for start in range(0, total, batch_size):
-            chunk = rows[start : start + batch_size]
-            t0 = time.perf_counter()
-            if batch_size > 1:
-                outputs = list(predict_batch(chunk))  # type: ignore[misc]
-                if len(outputs) != len(chunk):
-                    raise ValueError(
-                        f"predict_batch returned {len(outputs)} outputs for "
-                        f"{len(chunk)} rows; one string per row is the contract"
-                    )
-            else:
-                outputs = [predict(chunk[0])]
-            contexts = [_prediction_context(pred_obj, row) for row in chunk]
-            _sync()
-            per_row = (time.perf_counter() - t0) * 1000.0 / len(chunk)
-            yield start + len(chunk), chunk, outputs, contexts, per_row
+        setup = getattr(pred_obj, "setup", None)
+        if callable(setup):
+            setup(
+                checkpoint_dir,
+                model_def=model_def,
+                device=target_device,
+                max_input_tokens=max_input_tokens,
+                schema_path=resolved_schema,
+                contracts_path=resolved_contracts,
+                prompt_spec_path=resolved_prompt,
+            )
 
-    for last_index, chunk, outputs, contexts, elapsed in _chunks():
-        timings.extend([elapsed] * len(chunk))
-        index = last_index
+        validate_fn: Callable[..., ValidationResult] = resolve_validator(validator)
+        try:
+            context_parameter = inspect.signature(validate_fn).parameters.get("prediction_context")
+        except (TypeError, ValueError):
+            context_parameter = None
+        accepts_prediction_context = context_parameter is not None and context_parameter.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+        # A real validator (name or callable) needs a schema when declared; the
+        # noop path does not. Contracts are optional and task-specific.
+        if validator is not None and resolved_schema is None:
+            raise FileNotFoundError(
+                "Evaluator requires a schema file. Set data/dataset.schema in "
+                "model.yml, pass schema_path=, or place schema.json under the checkpoint."
+            )
 
-        if (index // every) != ((index - len(chunk)) // every) or index == total:
-            # Remaining time from the rows this run has actually generated, not
-            # from a rate measured elsewhere: the same split takes minutes on
-            # one machine and an hour on another, and a figure carried over
-            # from the faster one is worse than no figure at all.
-            mean_s = sum(timings) / len(timings) / 1000.0
-            left_s = mean_s * (total - index)
+        predict = pred_obj.predict if hasattr(pred_obj, "predict") else pred_obj
+        predict_batch = getattr(pred_obj, "predict_batch", None)
+        batch_size = max(1, int(batch_size))
+        if batch_size > 1 and not callable(predict_batch):
             console.print(
-                f"[cyan]eval[/] {index}/{total}  {elapsed / 1000.0:.1f}s "
-                f"(mean {mean_s:.1f}s)  ~{left_s / 60.0:.0f}m left"
+                f"[yellow]warning[/] batch_size={batch_size} but the predictor has no "
+                "predict_batch(rows); evaluating one row at a time"
+            )
+            batch_size = 1
+        if batch_size > 1 and callable(getattr(pred_obj, "prediction_context", None)):
+            raise ValueError(
+                "prediction_context(row) requires batch_size=1 to bind each observation"
             )
 
-        for row, gen_text, context in zip(chunk, outputs, contexts, strict=True):
-            user_prompt = row.get(request_field)
-            if not isinstance(user_prompt, str):
-                # Fall back to classic text field when request_field is an image path.
-                alt = row.get("request")
-                user_prompt = alt if isinstance(alt, str) else None
+        def _sync() -> None:
+            if target_device.type == "mps":
+                import torch
 
-            kwargs: dict[str, Any] = {"user_prompt": user_prompt}
-            if resolved_schema is not None:
-                kwargs["schema_path"] = resolved_schema
-            if resolved_contracts is not None:
-                kwargs["contracts_path"] = resolved_contracts
-            if accepts_prediction_context:
-                # Validators opt in by naming the argument; their mutations
-                # cannot rewrite the evidence retained for metrics and caches.
-                kwargs["prediction_context"] = copy.deepcopy(context)
-            result = validate_fn(gen_text, **kwargs)
+                torch.mps.synchronize()
+            elif target_device.type == "cuda":
+                import torch
 
-            item = RowEval(
-                row=row,
-                gen_text=gen_text,
-                result=result,
-                latency_ms=elapsed,
-                prediction_context=context,
-            )
-            row_results.append(item)
+                torch.cuda.synchronize()
 
-            if not result.ok and len(failures) < failures_to_keep:
-                input_val = row.get(request_field, row.get("request"))
-                if isinstance(input_val, str):
-                    input_preview: Any = input_val[:500]
+        # Evaluation generates once per row and writes its report at the end, so
+        # without this it is a silent half hour that looks identical to a hang -
+        # and the only honest answer to "how much longer" is to wait and see.
+        # Printed on its own line rather than redrawn in place: this output is read
+        # through a pipe as often as at a terminal, and a carriage-return bar
+        # arrives there as one unbroken line that says nothing until it ends.
+        total = len(rows)
+        every = max(1, total // 20)
+
+        def _chunks() -> Any:
+            """(index of the chunk's last row, rows, outputs, ms per row)."""
+            for start in range(0, total, batch_size):
+                chunk = rows[start : start + batch_size]
+                t0 = time.perf_counter()
+                if batch_size > 1:
+                    outputs = list(predict_batch(chunk))  # type: ignore[misc]
+                    if len(outputs) != len(chunk):
+                        raise ValueError(
+                            f"predict_batch returned {len(outputs)} outputs for "
+                            f"{len(chunk)} rows; one string per row is the contract"
+                        )
                 else:
-                    input_preview = input_val
-                failures.append(
-                    {
-                        "sample_id": row.get("sample_id"),
-                        "category": row.get("category"),
-                        "request": input_preview,
-                        request_field: input_preview,
-                        "raw_output": gen_text[:1500],
-                        "errors": [
-                            {
-                                "layer": e.layer,
-                                "code": e.code,
-                                "message": e.message,
-                                "location": e.location,
-                                "hint": e.hint,
-                            }
-                            for e in result.errors
-                        ],
-                    }
+                    outputs = [predict(chunk[0])]
+                contexts = [_prediction_context(pred_obj, row) for row in chunk]
+                _sync()
+                per_row = (time.perf_counter() - t0) * 1000.0 / len(chunk)
+                yield start + len(chunk), chunk, outputs, contexts, per_row
+
+        for last_index, chunk, outputs, contexts, elapsed in _chunks():
+            timings.extend([elapsed] * len(chunk))
+            index = last_index
+
+            if (index // every) != ((index - len(chunk)) // every) or index == total:
+                # Remaining time from the rows this run has actually generated, not
+                # from a rate measured elsewhere: the same split takes minutes on
+                # one machine and an hour on another, and a figure carried over
+                # from the faster one is worse than no figure at all.
+                mean_s = sum(timings) / len(timings) / 1000.0
+                left_s = mean_s * (total - index)
+                console.print(
+                    f"[cyan]eval[/] {index}/{total}  {elapsed / 1000.0:.1f}s "
+                    f"(mean {mean_s:.1f}s)  ~{left_s / 60.0:.0f}m left"
                 )
+
+            for row, gen_text, context in zip(chunk, outputs, contexts, strict=True):
+                user_prompt = row.get(request_field)
+                if not isinstance(user_prompt, str):
+                    # Fall back to classic text field when request_field is an image path.
+                    alt = row.get("request")
+                    user_prompt = alt if isinstance(alt, str) else None
+
+                kwargs: dict[str, Any] = {"user_prompt": user_prompt}
+                if resolved_schema is not None:
+                    kwargs["schema_path"] = resolved_schema
+                if resolved_contracts is not None:
+                    kwargs["contracts_path"] = resolved_contracts
+                if accepts_prediction_context:
+                    # Validators opt in by naming the argument; their mutations
+                    # cannot rewrite the evidence retained for metrics and caches.
+                    kwargs["prediction_context"] = copy.deepcopy(context)
+                result = validate_fn(gen_text, **kwargs)
+
+                item = RowEval(
+                    row=row,
+                    gen_text=gen_text,
+                    result=result,
+                    latency_ms=elapsed,
+                    prediction_context=context,
+                )
+                row_results.append(item)
+
+    failures = [failure_record(item, request_field) for item in row_results if not item.result.ok][
+        :failures_to_keep
+    ]
 
     n = len(row_results)
     counts: dict[str, dict[str, int]] = {}
@@ -1142,6 +1237,8 @@ def run_evaluation(
     }
     if selection is not None:
         extras.update(selection)
+    if rescored_from is not None:
+        extras["rescored_from"] = rescored_from
     if limit is not None and limit > 0:
         extras["limit"] = int(limit)
     if overrides:
@@ -1197,6 +1294,7 @@ def run_evaluation(
                 "where": dict(where) if where else None,
                 "report": out_path.name,
                 "limit": int(limit) if limit is not None and limit > 0 else None,
+                "rescored_from": rescored_from,
             },
             rows=(
                 prediction_row(

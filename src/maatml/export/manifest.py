@@ -199,7 +199,31 @@ def _gate_evidence(model_def: ModelDefinition, run_id: str) -> dict[str, Any]:
     evidence["gated"] = bool(gates)
     evidence["passed"] = gates.get("passed")
     evidence["smoke_gated"] = bool(record.smoke_gated or gates.get("smoke"))
+    population = _benchmark_population(model_def)
+    if population is not None:
+        evidence["population"] = population
     return evidence
+
+
+def _benchmark_population(model_def: ModelDefinition) -> Optional[dict[str, Any]]:
+    """The benchmark the prepared splits hold: its version and, when filtered, the filter.
+
+    A bundle gated on part of its benchmark (two of three languages) has to say
+    which part, or its gate result reads as covering rows it was never held to.
+    """
+    try:
+        from ..data.populations import read_benchmark_state
+
+        state = read_benchmark_state(Path(model_def.prepared_dir))
+    except Exception:  # noqa: BLE001  a manifest must not fail on a torn state file
+        return None
+    if state is None:
+        return None
+    population: dict[str, Any] = {"benchmark_version": state.get("version"), "n": state.get("n")}
+    if state.get("where") is not None:
+        population["where"] = state["where"]
+        population["excluded"] = state.get("excluded", 0)
+    return population
 
 
 def write_manifest(export_dir: Path, manifest: dict[str, Any]) -> Path:

@@ -456,3 +456,39 @@ def test_labels_and_input_files_may_be_resolved_after_the_stream(tmp_path: Path)
     assert f"Benchmark source: {benchmark}" in Path(summary["card"]).read_text(encoding="utf-8")
     lock = json.loads((tmp_path / "new" / "corpus.lock.json").read_text(encoding="utf-8"))
     assert [f["path"] for f in lock["files"]] == [str(benchmark)]
+
+
+def test_benchmark_where_keeps_the_same_rows_as_prepare_rows(tmp_path: Path) -> None:
+    md = _model(
+        tmp_path,
+        group_by="family",
+        split_ratios=[0.6, 0.2, 0.2],
+        benchmark_where={"language": ["en", "ar"]},
+    )
+    seed = _families("alpha beta gamma delta epsilon zeta eta theta iota kappa", per=5)
+    bench = [
+        _row(f"bench-{language}", i, language=language)
+        for language in ("en", "ar", "fr")
+        for i in range(3)
+    ]
+    old, new = _both(tmp_path, md, seed, bench=bench)
+    assert old[0] == new[0] == "ok", (old, new)
+    _assert_same_outputs(tmp_path)
+    _assert_same_summary(old[1], new[1])
+    assert new[1]["benchmark_excluded"] == 3
+    test_languages = {
+        json.loads(line).get("language")
+        for line in (tmp_path / "new" / "test.jsonl").read_text().splitlines()
+    }
+    assert "fr" not in test_languages and {"en", "ar"} <= test_languages
+
+
+def test_benchmark_where_matching_nothing_is_refused_with_the_same_message(
+    tmp_path: Path,
+) -> None:
+    md = _model(tmp_path, group_by="family", benchmark_where={"language": "de"})
+    seed = _families("alpha beta gamma delta epsilon", per=4)
+    bench = [_row("bench-en", 0, language="en")]
+    old, new = _both(tmp_path, md, seed, bench=bench)
+    assert old[0] == new[0] == "PopulationError", (old, new)
+    assert old[1] == new[1]

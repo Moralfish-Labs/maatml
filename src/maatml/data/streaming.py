@@ -66,6 +66,7 @@ from .populations import (
     PopulationError,
     benchmark_version_from_identities,
     check_isolation_tallies,
+    resolve_benchmark_where,
     resolve_isolation,
     resolve_pins,
     row_identity,
@@ -226,6 +227,8 @@ class _Stream:
         self.isolation = resolve_isolation(cfg)
         self.pins = resolve_pins(cfg, self.isolation)
         self.router = _Router(self.ratios, self.pins)
+        self.where = resolve_benchmark_where(cfg)
+        self.bench_excluded = 0
 
         self.attribution_path = resolve_attribution(model_def)
         self.attribution_field = resolve_attribution_field(model_def)
@@ -280,6 +283,9 @@ class _Stream:
     def ingest(self, population: str, row: dict) -> None:
         if population not in POPULATIONS:
             raise ValueError(f"unknown population {population!r}; expected one of {POPULATIONS}")
+        if population == BENCHMARK and self.where is not None and not self.where.matches(row):
+            self.bench_excluded += 1
+            return
         index = self.rows[population]
         self.rows[population] += 1
         for problem in validate_chat_row(row):
@@ -581,6 +587,10 @@ def _run(
 
     n_seed = stream.rows[SEED]
     n_bench = stream.rows[BENCHMARK]
+    if stream.where is not None and not n_bench:
+        raise PopulationError(
+            f"dataset.benchmark_where {stream.where.as_dict()} matches no benchmark_samples row"
+        )
     n_blind = stream.rows[BLIND]
     n_rollout = stream.rows[TRAIN_ONLY]
 
@@ -629,7 +639,7 @@ def _run(
 
     pins = stream.pins
     version = benchmark_version_from_identities(
-        heapq.merge(stream.test_ids.lines(), stream.bench_ids.lines()), pins
+        heapq.merge(stream.test_ids.lines(), stream.bench_ids.lines()), pins, stream.where
     )
     benchmark_label = _resolve(benchmark_label_in)
     write_benchmark_state(
@@ -639,6 +649,8 @@ def _run(
         benchmark_path=Path(benchmark_label) if benchmark_label else None,
         pins=pins,
         isolation=isolation,
+        where=stream.where,
+        excluded=stream.bench_excluded,
     )
 
     paths: dict[str, str] = {}
@@ -714,6 +726,8 @@ def _run(
         "split_counts": counts_by_name,
         "degenerate_group": degenerate_key,
         "benchmark_version": version,
+        "benchmark_where": stream.where.as_dict() if stream.where is not None else None,
+        "benchmark_excluded": stream.bench_excluded,
         "pins": pinned,
         "blind_rows": n_blind,
         "corpus_lock": lock_sha,

@@ -108,10 +108,28 @@ pin matching no row is an error. `maatml audit` re-checks the prepared splits.
 The blind manifest is checked for leakage but never written into a split.
 
 Every prepare writes `output/prepared/benchmark.json`: the **benchmark
-version** (an order-insensitive hash of the test rows plus the pins), which
+version** (an order-insensitive hash of the test rows plus the pins and any
+`benchmark_where`), which
 eval reports carry as `extras.benchmark_version`. Editing `benchmark_samples`
 under the same filename is refused; write the rows to a new file and point
 the key at it, so floors keep naming the population they came from.
+
+`benchmark_where` narrows the benchmark to the `benchmark_samples` rows whose
+fields hold one of the listed values, so a release that covers two of three
+languages is gated on those two:
+
+```yaml
+dataset:
+  benchmark_samples: datasets/samples/benchmark_v003.jsonl
+  benchmark_where: {language: [en, ar]}     # field: value or list of values
+```
+
+The filter is part of the benchmark version, so a narrowed benchmark is a new
+version and floors derived on the whole one no longer match it: derive them
+again (`evaluate --rescore` re-scores cached runs without inference).
+`benchmark.json` records the filter and how many rows it left out, and an
+export's `gate_evidence.population` names it. A filter that matches no row,
+or one without `benchmark_samples`, is refused.
 
 `maatml evaluate --blind` spends the blind manifest once per frozen candidate:
 the run must hold a production gate pass whose recorded fingerprint
@@ -205,6 +223,16 @@ evaluation:
 split's content hash, so floors and sweeps derive from the predictions the
 report measured instead of re-running inference. Reports carry
 `report_version`; `Report.read(strict=True)` refuses one that predates it.
+
+`maatml evaluate <dir> --rescore RUN` rebuilds RUN's report from that cache
+over the split as it is prepared now, matching rows by `sample_id`, and runs
+no predictor or validator: a benchmark narrowed with `benchmark_where` is
+re-gated without inference. Every row of the split must be in the cache with
+the same fields, or the re-score is refused; the report names the cache it
+came from (`extras.rescored_from`), and gates and the run record are handled
+as for any evaluate of that run. A cache must keep the validator's whole
+verdict (its `extras` and required layers), which caches written before
+0.21.6 do not, so those runs are evaluated once more with `--cache`.
 
 Each floor is the **Wilson 95% lower bound of the observed rate at that
 metric's own denominator**, floored to two places, with the measurement written

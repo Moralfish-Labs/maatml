@@ -300,6 +300,7 @@ _DATASET_KNOWN_KEYS = frozenset(
         # populations
         "isolation",
         "pins",
+        "benchmark_where",
         "blind_samples",
         "attribution",
         "attribution_field",

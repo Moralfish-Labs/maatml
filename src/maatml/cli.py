@@ -497,6 +497,14 @@ def cmd_evaluate(
         "for the filter, records it, and hashes the selected rows as its population; "
         "refused on the test split and with --blind",
     ),
+    rescore: Optional[str] = typer.Option(
+        None,
+        "--rescore",
+        help="Rebuild RUN's report on this split from its predictions cache (written by "
+        "--cache) over the split as prepared now, matching rows by sample_id; runs no "
+        "predictor or validator, so a narrowed benchmark is re-gated without a GPU. "
+        "Refused when a row of the split is not in the cache",
+    ),
 ) -> None:
     """Evaluate a checkpoint and write report.{json,md} under output/eval/."""
     from .evaluation.harness import parse_where
@@ -515,6 +523,7 @@ def cmd_evaluate(
             raise typer.BadParameter(str(exc), param_hint="--set") from exc
     _boot_plugins(md)
     from .evaluation.harness import GateConfigError
+    from .evaluation.predictions import PredictionsError
     from .evaluation.runner import evaluate_model
 
     if not (md.evaluation or {}).get("validator"):
@@ -541,9 +550,12 @@ def cmd_evaluate(
             batch_size=batch_size,
             out_dir=out,
             where=where or None,
+            rescore=rescore,
         )
     except GateConfigError as exc:
         raise typer.BadParameter(str(exc), param_hint="evaluation") from exc
+    except PredictionsError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--rescore") from exc
     except KeyError as exc:
         raise typer.BadParameter(_user_message(exc), param_hint="evaluation") from exc
 

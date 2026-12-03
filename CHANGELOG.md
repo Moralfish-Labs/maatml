@@ -8,6 +8,27 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Added
+
+- `dataset.benchmark_where` gates a model on part of its benchmark:
+  `benchmark_where: {language: [en, ar]}` keeps only the `benchmark_samples`
+  rows whose fields hold one of the listed values. The filter is part of the
+  benchmark version, `benchmark.json` records it with the number of rows it
+  left out, and an export's `gate_evidence.population` names it. A filter
+  that matches no row is refused.
+- `maatml evaluate --rescore RUN` rebuilds RUN's report from its predictions
+  cache over the split as prepared now, matching rows by `sample_id`, without
+  running the predictor or the validator. A narrowed benchmark is re-gated
+  without inference. A split row missing from the cache, or changed since it
+  was cached, is refused, and the report records the cache in
+  `extras.rescored_from`.
+
+### Changed
+
+- The predictions cache (`evaluate --cache`) keeps the validator's whole
+  verdict: its `extras`, `required_layers`, `n_layers` and each error's
+  `hint`. A cache written before this cannot be re-scored.
+
 ## [0.21.5] - 2026-12-02
 
 ### Added

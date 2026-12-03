@@ -20,6 +20,7 @@ from maatml.data.populations import (
     check_isolation,
     check_prepared_isolation,
     read_benchmark_state,
+    resolve_benchmark_where,
     resolve_isolation,
     resolve_pins,
 )
@@ -344,3 +345,92 @@ def test_blind_needs_a_blind_manifest(tmp_path: Path) -> None:
     md = load_model_def(mdir, load_plugins=False)
     with pytest.raises(GateConfigError, match="dataset.blind_samples"):
         evaluate_model(md, checkpoint="nope", device="cpu", blind=True)
+
+
+# --- benchmark_where ---------------------------------------------------------------
+
+
+def _bench_by_language() -> list[dict]:
+    rows = []
+    for n, language in enumerate(("en", "ar", "fr")):
+        for i in range(3):
+            row = _row(800 + 10 * n + i, "G421", "school", family=f"bench-{language}-{i}")
+            row["language"] = language
+            rows.append(row)
+    return rows
+
+
+def _where_model(tmp_path: Path, where: str) -> Path:
+    extra = "  benchmark_samples: datasets/samples/bench_v001.jsonl\n" + where
+    mdir = _model_dir(tmp_path, extra=extra)
+    with (mdir / "datasets" / "samples" / "bench_v001.jsonl").open("w") as handle:
+        for row in _bench_by_language():
+            handle.write(json.dumps(row) + "\n")
+    return mdir
+
+
+def test_benchmark_where_parses_and_rejects_malformed_specs() -> None:
+    assert resolve_benchmark_where({}) is None
+    where = resolve_benchmark_where(
+        {"benchmark_where": {"language": ["en", "ar"], "site": "school"}}
+    )
+    assert where is not None
+    assert where.as_dict() == {"language": ["ar", "en"], "site": ["school"]}
+    assert where.lines() == ["language=ar,en", "site=school"]
+    assert where.matches({"language": "ar", "site": "school"})
+    assert not where.matches({"language": "fr", "site": "school"})
+    assert not where.matches({"site": "school"})
+    for spec in ([], {}, {"language": []}, {"language": [True]}, {"language": {"a": 1}}):
+        with pytest.raises(PopulationError, match="benchmark_where"):
+            resolve_benchmark_where({"benchmark_where": spec})
+
+
+def test_benchmark_where_is_part_of_the_version_and_absent_keeps_the_old_hash() -> None:
+    rows = [{"sample_id": "a", "split": "test"}]
+    where = resolve_benchmark_where({"benchmark_where": {"language": ["en"]}})
+    assert benchmark_version(rows, [], None) == benchmark_version(rows, [])
+    assert benchmark_version(rows, [], where) != benchmark_version(rows, [])
+
+
+def test_prepare_keeps_only_the_benchmark_rows_benchmark_where_names(tmp_path: Path) -> None:
+    whole = _where_model(tmp_path / "whole", "")
+    full = prepare(load_model_def(whole, load_plugins=False))
+    mdir = _where_model(tmp_path / "two", "  benchmark_where: {language: [en, ar]}\n")
+    md = load_model_def(mdir, load_plugins=False)
+    summary = prepare(md)
+    test_rows = list(iter_jsonl(md.prepared_dir / "test.jsonl"))
+    bench_languages = {row["language"] for row in test_rows if "language" in row}
+    assert bench_languages == {"en", "ar"}
+    assert summary["benchmark_where"] == {"language": ["ar", "en"]}
+    assert summary["benchmark_excluded"] == 3
+    assert summary["benchmark_version"] != full["benchmark_version"]
+    for split in ("train", "val"):
+        assert not any(
+            row.get("language") == "fr" for row in iter_jsonl(md.prepared_dir / f"{split}.jsonl")
+        )
+    state = read_benchmark_state(md.prepared_dir)
+    assert state is not None
+    assert state["where"] == {"language": ["ar", "en"]} and state["excluded"] == 3
+    assert state["version"] == summary["benchmark_version"]
+    full_state = read_benchmark_state(load_model_def(whole, load_plugins=False).prepared_dir)
+    assert full_state is not None and "where" not in full_state
+
+    from maatml.export.manifest import _benchmark_population
+
+    assert _benchmark_population(md) == {
+        "benchmark_version": summary["benchmark_version"],
+        "n": state["n"],
+        "where": {"language": ["ar", "en"]},
+        "excluded": 3,
+    }
+    whole_population = _benchmark_population(load_model_def(whole, load_plugins=False))
+    assert whole_population is not None and "where" not in whole_population
+
+
+def test_prepare_refuses_a_benchmark_where_that_matches_nothing(tmp_path: Path) -> None:
+    mdir = _where_model(tmp_path, "  benchmark_where: {language: [de]}\n")
+    with pytest.raises(PopulationError, match="matches no benchmark_samples row"):
+        prepare(load_model_def(mdir, load_plugins=False))
+    bare = _model_dir(tmp_path / "bare", extra="  benchmark_where: {language: [en]}\n")
+    with pytest.raises(PopulationError, match="needs dataset.benchmark_samples"):
+        prepare(load_model_def(bare, load_plugins=False))

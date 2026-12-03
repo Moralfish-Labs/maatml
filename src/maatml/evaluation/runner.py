@@ -67,6 +67,7 @@ def evaluate_model(
     overrides: Optional[dict[str, Any]] = None,
     batch_size: Optional[int] = None,
     where: Optional[dict[str, str]] = None,
+    rescore: Optional[str] = None,
 ) -> tuple["Report", Path]:
     """Evaluate a checkpoint of ``model_def`` and write report.{json,md}.
 
@@ -86,7 +87,11 @@ def evaluate_model(
     ``where`` evaluates only the split's rows whose fields equal every given
     value; the report is named for the filter, records it, and hashes the
     selected rows as its population. It is refused on the test split and with
-    ``blind``, which are read whole.
+    ``blind``, which are read whole. ``rescore`` names a run whose report on
+    this split kept its predictions cache: the report is rebuilt from that
+    cache over the split as it is prepared now (a narrowed benchmark, say),
+    with no predictor or validator run, and gates and the run record are
+    handled as for any evaluate of that run.
     """
     from ..runs import (
         evidence_fingerprint,
@@ -125,6 +130,18 @@ def evaluate_model(
                 "--where selects rows of a prepared split; the test split is read whole, "
                 "so a gate pass on it never comes from a subset"
             )
+    if rescore is not None:
+        if blind:
+            raise GateConfigError(
+                "--rescore rebuilds a report from a cached split; a blind population is "
+                "spent by evaluating it, so --rescore cannot be combined with --blind"
+            )
+        if checkpoint is not None and checkpoint != rescore:
+            raise GateConfigError(
+                f"--rescore {rescore} re-scores that run's own predictions; "
+                f"--checkpoint {checkpoint} names another run"
+            )
+        checkpoint = rescore
     predictor = evaluation.get("predictor")
     validator = evaluation.get("validator")
     metrics = evaluation.get("metrics")
@@ -183,6 +200,21 @@ def evaluate_model(
     ckpt = resolve_checkpoint(model_def, checkpoint)
     run_id = run_id_for_checkpoint(model_def, ckpt)
     from .operating_point import report_name
+
+    rescore_cache: Optional[Path] = None
+    if rescore is not None:
+        from .predictions import predictions_path
+
+        # The run's own report on the whole split; a filtered report is a subset already.
+        rescore_cache = predictions_path(
+            Path(model_def.eval_dir) / f"{report_name(run_id, split)}.json"
+        )
+        if not rescore_cache.is_file():
+            raise GateConfigError(
+                f"{run_id} has no predictions cache for the {split} split at {rescore_cache}; "
+                "a report without one holds counts only, so evaluate the run with --cache"
+            )
+        cache_predictions = True
 
     if blind:
         split = "blind"
@@ -255,6 +287,7 @@ def evaluate_model(
         overrides=overrides,
         batch_size=batch_size,
         where=where,
+        rescore_cache=rescore_cache,
     )
     write_markdown_summary(report, out_path.with_suffix(".md"))
 
