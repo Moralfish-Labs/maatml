@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.8] - 2026-12-04
+
 ### Added
 
 - `maatml gates derive --cluster-by none` keeps row-level Wilson bounds when

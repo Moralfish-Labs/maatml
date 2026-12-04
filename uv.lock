@@ -2266,7 +2266,7 @@ wheels = [
 
 [[package]]
 name = "maatml"
-version = "0.21.7"
+version = "0.21.8"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
