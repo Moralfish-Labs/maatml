@@ -8,6 +8,8 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.9] - 2026-12-04
+
 ### Fixed
 
 - `maatml evaluate --rescore` takes a report kept under `output/eval/`, such as
