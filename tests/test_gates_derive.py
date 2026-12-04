@@ -377,6 +377,47 @@ def test_derive_refuses_a_clustered_rate_with_too_few_groups(tmp_path: Path) -> 
     assert any("spans 10 family group" in r for r in result.refusals)
 
 
+def test_cluster_by_none_keeps_row_level_wilson_beside_a_cache(tmp_path: Path) -> None:
+    # Rows with no cluster field: two languages are two groups, and a slice of one
+    # language is one, so a clustered derive would refuse them all.
+    mdir = _model_dir(tmp_path)
+    report_path = _write_report(
+        mdir,
+        "run-a",
+        metrics={"all_layers_pass_rate": 0.7},
+        counts={
+            "all_layers_pass_rate": {"k": 140, "n": 200},
+            "slice:family=fam0": {"k": 40, "n": 40},
+        },
+    )
+    _clustered_cache(predictions_path(report_path), "a" * 64)
+    md = load_model_def(mdir, load_plugins=False)
+    metrics = ["all_layers_pass_rate", "slice:family=fam0"]
+    clustered = derive_gates(md, runs=["run-a"], metrics=metrics)
+    assert "slice:family=fam0" not in clustered.floors
+    assert any("spans 1 family group" in r for r in clustered.refusals)
+
+    result = derive_gates(md, runs=["run-a"], metrics=metrics, cluster_by="none")
+    assert result.refusals == []
+    floor = result.floors["all_layers_pass_rate"]
+    assert floor.method == "wilson"
+    assert floor.value == floor2(wilson_lower(140, 200))
+    assert result.floors["slice:family=fam0"].value == floor2(wilson_lower(40, 40))
+
+
+def test_derive_refuses_two_runs_under_one_label(tmp_path: Path) -> None:
+    # Seed folders hold reports of the same run id; as files they share a stem.
+    mdir = _model_dir(tmp_path)
+    counts = {"all_layers_pass_rate": {"k": 90, "n": 100}}
+    first = _write_report(mdir, "baseline-s1/run", counts=counts)
+    second = _write_report(mdir, "baseline-s2/run", counts=counts)
+    md = load_model_def(mdir, load_plugins=False)
+    with pytest.raises(DeriveError, match="same report run"):
+        derive_gates(md, runs=[str(first), str(second)])
+    result = derive_gates(md, runs=["baseline-s1/run", "baseline-s2/run"])
+    assert result.runs == ["baseline-s1/run", "baseline-s2/run"]
+
+
 def test_harness_rate_groups_returns_none_for_plugin_metrics() -> None:
     rows = [{"row": {"family": "f"}, "ok": True, "output": "x", "passed_layers": [1]}]
     assert harness_rate_groups(rows, "precision", "family") is None

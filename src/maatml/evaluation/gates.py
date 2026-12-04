@@ -3,9 +3,10 @@
 A floor is the lower bound of the observed rate at that metric's own
 denominator, floored to two places, with the measurement written beside it.
 Where the rows cluster (a camera, a family) and a prediction cache exists, the
-bound is a cluster bootstrap rather than row-level Wilson. Thin denominators
-and few clusters are refused, not floored, and every floor names the split it
-came from so it is never enforced on another.
+bound is a cluster bootstrap rather than row-level Wilson; ``cluster_by="none"``
+says the rows carry no cluster field and keeps row-level Wilson. Thin
+denominators and few clusters are refused, not floored, and every floor names
+the split it came from so it is never enforced on another.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ from .stats import cluster_bootstrap_lower, floor2, wilson_lower
 DEFAULT_MIN_N = 30
 DEFAULT_MIN_GROUPS = 3
 DEFAULT_BOOTSTRAP_ITERS = 1000
+# ``--cluster-by none``: the rows have no field to cluster on, so bounds stay row-level.
+NO_CLUSTERING = "none"
 
 _LAYER_RATE = re.compile(r"layer_(\d+)_pass_rate")
 
@@ -146,6 +149,14 @@ def derive_gates(
     if section not in ("evaluation", "smoke"):
         raise DeriveError(f"section must be evaluation or smoke; got {section!r}")
     loaded = [_load_report(model_def, run) for run in runs]
+    labels = [label for label, _p, _r in loaded]
+    repeated = sorted({label for label in labels if labels.count(label) > 1})
+    if repeated:
+        # Floors are kept per label, so two reports under one label would leave only the last.
+        raise DeriveError(
+            f"two --run values name the same report {', '.join(repeated)}; "
+            "give run ids under output/eval/ or report files with distinct names"
+        )
 
     hashes = {report.extras.get("split_sha256") for _l, _p, report in loaded}
     if None in hashes or "" in hashes:
@@ -178,7 +189,11 @@ def derive_gates(
     per_run: dict[str, dict[str, Floor]] = {}
     for label, path, report in loaded:
         floors: dict[str, Floor] = {}
-        cache_rows = _load_cache(path, benchmark, result.refusals, label)
+        cache_rows = (
+            []
+            if cluster_by == NO_CLUSTERING
+            else _load_cache(path, benchmark, result.refusals, label)
+        )
         for name in names:
             kn = report.counts.get(name)
             if kn is None:

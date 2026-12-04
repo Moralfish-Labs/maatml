@@ -37,7 +37,11 @@ its own through `__counts__`. A metric below `--min-n` rows is refused rather
 than floored on thin evidence. When the run carries a prediction cache
 (`evaluate --cache`), supported per-row rates use a cluster bootstrap over the
 group key (`--cluster-by`, default `family`). Plugin rates need a per-row
-verdict to use that path. Without counts, an existing metric gate falls back
+verdict to use that path. When the rows carry no field to cluster on,
+`--cluster-by none` keeps row-level Wilson bounds beside the cache; otherwise
+a group key with fewer than `--min-groups` values, such as two languages,
+refuses the rate. Each `--run` names one report: two report files with the
+same name are refused, so give seed folders as run ids (`baseline-s1/RUN`). Without counts, an existing metric gate falls back
 to its observed value, labelled `observed`; that is not a confidence bound.
 
 `--write` stamps `evaluation.gates_benchmark` with the split's content hash.

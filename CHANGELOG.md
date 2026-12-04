@@ -8,6 +8,21 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Added
+
+- `maatml gates derive --cluster-by none` keeps row-level Wilson bounds when
+  the reports carry a prediction cache but the rows have no field to cluster
+  on. Before, the default `family` key could leave a rate with fewer than
+  `--min-groups` groups, and the derive refused it: two languages refused the
+  pooled harness rates, and a slice gate on `family` always spans one group.
+
+### Fixed
+
+- `maatml gates derive` refuses two `--run` values that name the same report.
+  Report files are named by their stem, so `baseline-s1/RUN.json` and
+  `baseline-s2/RUN.json` given as paths shared one name, and the floors came
+  from the last report only.
+
 ## [0.21.7] - 2026-12-03
 
 ### Changed

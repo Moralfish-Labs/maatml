@@ -708,7 +708,8 @@ def cmd_gates_derive(
         "family",
         "--cluster-by",
         help="Row field whose values are resampled by the cluster bootstrap "
-        "(needs the run's predictions cache)",
+        "(needs the run's predictions cache); none keeps row-level Wilson bounds "
+        "when the rows carry no field to cluster on",
     ),
     write: bool = typer.Option(
         False, "--write", help="Replace <section>.gates in model.yml and stamp gates_benchmark"

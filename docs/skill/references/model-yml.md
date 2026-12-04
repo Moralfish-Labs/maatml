@@ -261,7 +261,9 @@ row-level bound overstates the evidence. If the run was evaluated with
 `--cache`, `gates derive --cluster-by family` resamples whole groups of the
 prediction cache instead (harness rates and `slice:` gates; a plugin rate needs
 its own per-row verdict), and refuses a rate spanning fewer than
-`--min-groups` groups.
+`--min-groups` groups. A slice gate on the group key itself spans one group,
+so it is refused under clustering. When the rows carry no field that clusters
+them, `--cluster-by none` keeps row-level Wilson bounds even with a cache.
 
 A metrics plugin makes its rates derivable by reporting the evidence behind
 them: `{"recall": 0.315, "__counts__": {"recall": [69087, 219079]}}`. Without
