@@ -7,7 +7,7 @@ here for backward compatibility.
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
 from rich.console import Console
@@ -136,12 +136,24 @@ def evaluate_model(
                 "--rescore rebuilds a report from a cached split; a blind population is "
                 "spent by evaluating it, so --rescore cannot be combined with --blind"
             )
-        if checkpoint is not None and checkpoint != rescore:
+        source = PurePosixPath(rescore)
+        if source.is_absolute() or ".." in source.parts or not source.name:
+            raise GateConfigError(
+                f"--rescore {rescore}: give a run id, or a report under output/eval/ "
+                "such as candidate-s2/RUN"
+            )
+        if checkpoint is not None and checkpoint != source.name:
             raise GateConfigError(
                 f"--rescore {rescore} re-scores that run's own predictions; "
                 f"--checkpoint {checkpoint} names another run"
             )
-        checkpoint = rescore
+        checkpoint = source.name
+        if len(source.parts) > 1:
+            # A labelled report (another draw of the same run) is rebuilt in
+            # place and leaves the run record to the run's own report.
+            if out_dir is None:
+                out_dir = Path(model_def.eval_dir) / source.parent
+            record_gates = False
     predictor = evaluation.get("predictor")
     validator = evaluation.get("validator")
     metrics = evaluation.get("metrics")
@@ -205,13 +217,13 @@ def evaluate_model(
     if rescore is not None:
         from .predictions import predictions_path
 
-        # The run's own report on the whole split; a filtered report is a subset already.
+        # The named report on the whole split; a filtered report is a subset already.
         rescore_cache = predictions_path(
-            Path(model_def.eval_dir) / f"{report_name(run_id, split)}.json"
+            Path(model_def.eval_dir) / f"{report_name(str(PurePosixPath(rescore)), split)}.json"
         )
         if not rescore_cache.is_file():
             raise GateConfigError(
-                f"{run_id} has no predictions cache for the {split} split at {rescore_cache}; "
+                f"{rescore} has no predictions cache for the {split} split at {rescore_cache}; "
                 "a report without one holds counts only, so evaluate the run with --cache"
             )
         cache_predictions = True

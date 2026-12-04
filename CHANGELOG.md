@@ -8,6 +8,13 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `maatml evaluate --rescore` takes a report kept under `output/eval/`, such as
+  `candidate-s2/RUN`. Before, it always read the run's own report's cache, so a
+  seed draw written with `--out` could not be re-gated without inference. The
+  labelled report is rebuilt in place and leaves the run record alone.
+
 ## [0.21.8] - 2026-12-04
 
 ### Added

@@ -234,6 +234,11 @@ as for any evaluate of that run. A cache must keep the validator's whole
 verdict (its `extras` and required layers), which caches written before
 0.21.6 do not, so those runs are evaluated once more with `--cache`.
 
+RUN may also name a report kept under `output/eval/`, such as
+`candidate-s2/RUN` (another seed's draw written with `--out`). That report is
+rebuilt in place from its own cache, and the run record keeps the evidence of
+the run's own report.
+
 Each floor is the **Wilson 95% lower bound of the observed rate at that
 metric's own denominator**, floored to two places, with the measurement written
 beside it so the number can be audited without rerunning anything. Derive them,

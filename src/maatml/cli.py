@@ -503,7 +503,8 @@ def cmd_evaluate(
         help="Rebuild RUN's report on this split from its predictions cache (written by "
         "--cache) over the split as prepared now, matching rows by sample_id; runs no "
         "predictor or validator, so a narrowed benchmark is re-gated without a GPU. "
-        "Refused when a row of the split is not in the cache",
+        "Refused when a row of the split is not in the cache. RUN may name a report under "
+        "output/eval/ (candidate-s2/RUN), which is rebuilt in place",
     ),
 ) -> None:
     """Evaluate a checkpoint and write report.{json,md} under output/eval/."""

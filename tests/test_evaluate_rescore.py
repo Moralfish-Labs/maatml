@@ -256,3 +256,33 @@ def test_cli_rescore_and_its_refusals(tmp_path: Path) -> None:
     missing = runner.invoke(app, ["evaluate", str(mdir), "--rescore", "run-r"])
     assert missing.exit_code != 0
     assert "not in" in missing.output
+
+
+def test_rescore_of_a_labelled_report_rebuilds_it_in_place(tmp_path: Path) -> None:
+    mdir, original = _evaluated(tmp_path)
+    md = load_model_def(mdir, load_plugins=False)
+    seed_dir = md.eval_dir / "seed-2"
+    _report, seed_path = evaluate_model(md, device="cpu", cache_predictions=True, out_dir=seed_dir)
+    assert json.loads(seed_path.read_text())["gates"] is None
+    before = get_run(md, "run-r")
+    assert before is not None
+
+    _report, path = evaluate_model(md, device="cpu", gate=True, rescore="seed-2/run-r")
+    assert CALLS == {"predict": 18, "validate": 18}, "a re-score runs neither"
+    assert path == seed_path
+    rescored = json.loads(path.read_text())
+    assert rescored["gates"]["results"] == original["gates"]["results"]
+    assert rescored["extras"]["rescored_from"]["cache"] == "run-r.predictions.jsonl"
+    assert json.loads((md.eval_dir / "run-r.json").read_text()) == original
+    after = get_run(md, "run-r")
+    assert after is not None and after.gates == before.gates
+
+
+def test_rescore_refuses_a_report_outside_the_eval_folder(tmp_path: Path) -> None:
+    mdir, _original = _evaluated(tmp_path)
+    md = load_model_def(mdir, load_plugins=False)
+    for bad in ("../run-r", "/tmp/run-r"):
+        with pytest.raises(GateConfigError, match="a report under output/eval/"):
+            evaluate_model(md, device="cpu", rescore=bad)
+    with pytest.raises(GateConfigError, match="seed-9/run-r has no predictions cache"):
+        evaluate_model(md, device="cpu", rescore="seed-9/run-r")
