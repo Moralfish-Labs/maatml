@@ -618,10 +618,10 @@ class CausalSFTPredictor:
 
     def predict_structured(self, row: dict) -> dict[str, Any]:
         """``predict`` plus the output parsed into prose and ``tool_calls``."""
-        from ..utils.chat import parse_tool_calls
+        from ..utils.chat import chat_template_options, parse_tool_calls
 
         raw = self.predict(row)
-        parsed = parse_tool_calls(raw)
+        parsed = parse_tool_calls(raw, chat_template_options(row)[0])
         return {
             "raw": raw,
             "content": parsed.content,

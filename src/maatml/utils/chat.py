@@ -537,19 +537,81 @@ def _parse_gemma4_tool_call(block: str) -> tuple[str, dict[str, Any]]:
     return name, args
 
 
-def parse_tool_calls(text: str) -> ParsedAssistant:
+_TAGGED_FUNCTION_RX = re.compile(r"<function=([^>\n]+)>(.*)</function>", re.S)
+_TAGGED_PARAMETER_RX = re.compile(r"\s*<parameter=([^>\n]+)>(.*?)</parameter>", re.S)
+
+
+def _string_parameters(tools: Optional[list], name: str) -> set[str]:
+    """Names of the parameters ``tools`` declares as strings for ``name``."""
+    for tool in tools or []:
+        fn = tool.get("function", tool) if isinstance(tool, dict) else None
+        if not isinstance(fn, dict) or fn.get("name") != name:
+            continue
+        props = (fn.get("parameters") or {}).get("properties") or {}
+        return {k for k, v in props.items() if isinstance(v, dict) and v.get("type") == "string"}
+    return set()
+
+
+def _parse_tagged_tool_call(block: str, tools: Optional[list]) -> tuple[str, dict[str, Any]]:
+    """Read ``<function=NAME>`` with one ``<parameter=KEY>`` block per argument.
+
+    A value is the text between the tags without the line breaks around it,
+    read as JSON unless the tool declares the parameter a string or the text
+    is not JSON.
+    """
+    match = _TAGGED_FUNCTION_RX.fullmatch(block.strip())
+    if match is None:
+        raise ValueError("expected one <function=NAME>...</function> block")
+    name = match.group(1).strip()
+    strings = _string_parameters(tools, name)
+    args: dict[str, Any] = {}
+    body = match.group(2)
+    pos = 0
+    for param in _TAGGED_PARAMETER_RX.finditer(body):
+        if param.start() != pos:
+            raise ValueError(f"unexpected text before parameter: {body[pos : param.start()]!r}")
+        key = param.group(1).strip()
+        if key in args:
+            raise ValueError(f"parameter {key!r} given twice")
+        value = param.group(2).removeprefix("\n").removesuffix("\n")
+        if key in strings:
+            args[key] = value
+        else:
+            try:
+                args[key] = json.loads(value)
+            except ValueError:
+                args[key] = value
+        pos = param.end()
+    if body[pos:].strip():
+        raise ValueError(f"unexpected trailing content: {body[pos:].strip()!r}")
+    return name, args
+
+
+def parse_tool_calls(text: str, tools: Optional[list] = None) -> ParsedAssistant:
     """Split generated text into prose and tool-call blocks.
 
-    Supports both Hermes/Qwen ``<tool_call>{...}</tool_call>`` JSON blocks and
-    Gemma 4 ``<|tool_call>call:name{...}<tool_call|>`` blocks. Calls come back
-    in the message shape rows use, with ``arguments`` as a parsed object. A
-    leading empty think or Gemma 4 thought channel block is ignored; an unclosed
-    or malformed block is reported in ``errors``.
+    Supports Hermes/Qwen ``<tool_call>{...}</tool_call>`` JSON blocks, tagged
+    ``<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>``
+    blocks and Gemma 4 ``<|tool_call>call:name{...}<tool_call|>`` blocks. Calls
+    come back in the message shape rows use, with ``arguments`` as a parsed
+    object. ``tools``, the row's tool specs, keeps a tagged value the tool
+    declares a string as text. A leading empty think or Gemma 4 thought channel
+    block is ignored; an unclosed or malformed block is reported in ``errors``.
     """
     text = _EMPTY_THINK_RX.sub("", text or "")
     parsed = ParsedAssistant(content="")
     for n, match in enumerate(_ANY_TOOL_CALL_RX.finditer(text)):
         hermes_block = match.group("hermes")
+        if hermes_block is not None and hermes_block.lstrip().startswith("<function="):
+            try:
+                name, args = _parse_tagged_tool_call(hermes_block, tools)
+            except ValueError as exc:
+                parsed.errors.append(f"tool_call[{n}] invalid tagged block: {exc}")
+                continue
+            parsed.tool_calls.append(
+                {"type": "function", "function": {"name": name, "arguments": args}}
+            )
+            continue
         if hermes_block is not None:
             try:
                 obj = json.loads(hermes_block)

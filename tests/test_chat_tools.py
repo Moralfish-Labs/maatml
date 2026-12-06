@@ -602,3 +602,42 @@ def test_parse_tool_calls_gemma4_and_mixed_shapes() -> None:
     assert bad_gemma.tool_calls == []
     assert len(bad_gemma.errors) == 2
     assert "unterminated <|tool_call>" in bad_gemma.errors[1]
+
+
+def test_parse_tool_calls_tagged_blocks() -> None:
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "search",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
+                },
+            },
+        }
+    ]
+    reply = (
+        "Looking it up.\n<tool_call>\n<function=search>\n<parameter=query>\n42\n</parameter>\n"
+        "<parameter=limit>\n3\n</parameter>\n</function>\n</tool_call>\n"
+        '<tool_call>\n<function=tag>\n<parameter=names>\n["a", "b"]\n</parameter>\n'
+        "<parameter=note>\nnot json\n</parameter>\n</function>\n</tool_call>"
+    )
+    parsed = parse_tool_calls(reply, tools)
+    assert parsed.errors == []
+    assert parsed.content == "Looking it up."
+    assert [c["function"] for c in parsed.tool_calls] == [
+        {"name": "search", "arguments": {"query": "42", "limit": 3}},
+        {"name": "tag", "arguments": {"names": ["a", "b"], "note": "not json"}},
+    ]
+    # Without the row's tools a value is read as JSON when it is JSON.
+    assert parse_tool_calls(reply).tool_calls[0]["function"]["arguments"]["query"] == 42
+
+    bad = parse_tool_calls(
+        "<tool_call><function=a>stray<parameter=x>1</parameter></function></tool_call>"
+        "<tool_call><function=b><parameter=x>1</parameter><parameter=x>2</parameter>"
+        "</function></tool_call>"
+        "<tool_call><function=c><parameter=x>1</parameter></tool_call>"
+    )
+    assert bad.tool_calls == []
+    assert len(bad.errors) == 3

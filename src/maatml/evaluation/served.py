@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional, Sequence
 
 from ..config import ModelDefinition, get_dataset_cfg
 from ..registry import register_predictor
-from ..utils.chat import normalize_messages, parse_tool_calls
+from ..utils.chat import chat_template_options, normalize_messages, parse_tool_calls
 from .harness import resolve_eval_asset
 
 
@@ -558,7 +558,7 @@ class ServedModelPredictor:
 
     def predict_structured(self, row: dict[str, Any]) -> dict[str, Any]:
         raw = self.predict(row)
-        parsed = parse_tool_calls(raw)
+        parsed = parse_tool_calls(raw, chat_template_options(row)[0])
         return {
             "raw": raw,
             "content": parsed.content,
