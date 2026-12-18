@@ -100,3 +100,24 @@ def _device_type(device: Any) -> Optional[str]:
     if not text:
         return None
     return text.split(":", 1)[0]
+
+
+def length_grouping_kwargs(args_cls: type, group_by_length: bool) -> dict[str, Any]:
+    """TrainingArguments that batch rows of similar length together.
+
+    transformers 5 replaced ``group_by_length=True`` with
+    ``train_sampling_strategy="group_by_length"``; either way the sampler reads
+    each row's ``length`` column.
+    """
+    import inspect
+
+    params = inspect.signature(args_cls.__init__).parameters
+    if not group_by_length:
+        return {}
+    if "group_by_length" in params:
+        return {"group_by_length": True}
+    if "train_sampling_strategy" in params:
+        return {"train_sampling_strategy": "group_by_length"}
+    raise ValueError(
+        f"{args_cls.__name__} has no length-grouped sampler; set group_by_length: false"
+    )

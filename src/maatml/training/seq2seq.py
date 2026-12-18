@@ -26,7 +26,7 @@ from ..runs import begin_training_run, finish_run, normalize_report_to
 from ..utils.io import iter_jsonl
 from .guards import ensure_tokenizer_model_contract, make_nan_guard_callback, write_run_metadata
 from .load import from_pretrained_kwargs
-from .schedule import precision_flags, total_training_steps
+from .schedule import length_grouping_kwargs, precision_flags, total_training_steps
 from .schedule import warmup_steps as resolve_warmup_steps
 from .sft_config import reject_unknown_training_keys, validate_precision
 from .signals import TrainingInterrupted, TrainingStopController, make_signal_stop_callback
@@ -320,11 +320,7 @@ def _train_loop(
         "remove_unused_columns": False,
         "use_cpu": (not distributed) and str(device_name).startswith("cpu"),
     }
-    # transformers≥5 dropped group_by_length from TrainingArguments.
-    import inspect
-
-    if "group_by_length" in inspect.signature(Seq2SeqTrainingArguments.__init__).parameters:
-        args_kwargs["group_by_length"] = bool(group_by_length)
+    args_kwargs.update(length_grouping_kwargs(Seq2SeqTrainingArguments, bool(group_by_length)))
     args = Seq2SeqTrainingArguments(**args_kwargs)
 
     collator = DataCollatorForSeq2Seq(

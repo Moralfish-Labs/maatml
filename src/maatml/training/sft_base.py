@@ -77,7 +77,7 @@ from .guards import (
 )
 from .label_logits import accepts_logits_to_keep, label_logits_trainer
 from .load import from_pretrained_kwargs, maybe_prepare_kbit
-from .schedule import precision_flags, total_training_steps
+from .schedule import length_grouping_kwargs, precision_flags, total_training_steps
 from .schedule import warmup_steps as resolve_warmup_steps
 from .sft_config import (  # noqa: F401  re-export public config surface
     LIFECYCLE_TRAINING_KEYS,
@@ -1022,11 +1022,7 @@ def train_sft(
                 trainer_cls = label_logits_trainer(Trainer)
                 # Evaluation logits cover only labelled positions, so only the loss is kept.
                 args_kwargs["prediction_loss_only"] = True
-            # transformers≥5 dropped group_by_length from TrainingArguments.
-            import inspect
-
-            if "group_by_length" in inspect.signature(TrainingArguments.__init__).parameters:
-                args_kwargs["group_by_length"] = bool(cfg.group_by_length)
+            args_kwargs.update(length_grouping_kwargs(TrainingArguments, bool(cfg.group_by_length)))
             args = TrainingArguments(**args_kwargs)
 
             callbacks = [

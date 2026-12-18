@@ -349,3 +349,17 @@ def test_sft_config_optimizer_scheduler_grad_clip_and_save_options() -> None:
         SFTTrainConfig(max_grad_norm=-0.1)
     with pytest.raises(ValidationError):
         SFTTrainConfig(optim="  ")
+
+
+def test_group_by_length_reaches_the_sampler() -> None:
+    from transformers import TrainingArguments
+
+    from maatml.training.schedule import length_grouping_kwargs
+
+    kwargs = length_grouping_kwargs(TrainingArguments, True)
+    args = TrainingArguments(output_dir="unused", report_to=[], **kwargs)
+    grouped = getattr(args, "train_sampling_strategy", None) == "group_by_length" or getattr(
+        args, "group_by_length", False
+    )
+    assert grouped
+    assert length_grouping_kwargs(TrainingArguments, False) == {}
