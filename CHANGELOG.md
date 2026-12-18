@@ -8,6 +8,16 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.21.10] - 2026-12-19
+
+### Fixed
+
+- `training.group_by_length: true` batches rows of similar length again on
+  transformers 5, which replaced the `group_by_length` argument with
+  `train_sampling_strategy`; the setting was silently ignored there.
+- Served and predictor evaluation read tool calls written as tagged blocks in
+  the reply text, as Qwen-style chat templates emit them.
+
 ## [0.21.9] - 2026-12-04
 
 ### Fixed
