@@ -352,14 +352,30 @@ def test_sft_config_optimizer_scheduler_grad_clip_and_save_options() -> None:
 
 
 def test_group_by_length_reaches_the_sampler() -> None:
-    from transformers import TrainingArguments
-
     from maatml.training.schedule import length_grouping_kwargs
 
-    kwargs = length_grouping_kwargs(TrainingArguments, True)
-    args = TrainingArguments(output_dir="unused", report_to=[], **kwargs)
-    grouped = getattr(args, "train_sampling_strategy", None) == "group_by_length" or getattr(
+    class Legacy:
+        def __init__(self, output_dir: str, group_by_length: bool = False) -> None: ...
+
+    class Sampling:
+        def __init__(self, output_dir: str, train_sampling_strategy: str = "random") -> None: ...
+
+    class Neither:
+        def __init__(self, output_dir: str) -> None: ...
+
+    assert length_grouping_kwargs(Legacy, True) == {"group_by_length": True}
+    assert length_grouping_kwargs(Sampling, True) == {"train_sampling_strategy": "group_by_length"}
+    assert length_grouping_kwargs(Sampling, False) == {}
+    with pytest.raises(ValueError):
+        length_grouping_kwargs(Neither, True)
+
+
+def test_group_by_length_reaches_the_installed_sampler() -> None:
+    transformers = pytest.importorskip("transformers")
+    from maatml.training.schedule import length_grouping_kwargs
+
+    kwargs = length_grouping_kwargs(transformers.TrainingArguments, True)
+    args = transformers.TrainingArguments(output_dir="unused", report_to=[], **kwargs)
+    assert getattr(args, "train_sampling_strategy", None) == "group_by_length" or getattr(
         args, "group_by_length", False
     )
-    assert grouped
-    assert length_grouping_kwargs(TrainingArguments, False) == {}

@@ -111,7 +111,7 @@ def length_grouping_kwargs(args_cls: type, group_by_length: bool) -> dict[str, A
     """
     import inspect
 
-    params = inspect.signature(args_cls.__init__).parameters
+    params = inspect.signature(args_cls).parameters
     if not group_by_length:
         return {}
     if "group_by_length" in params:
