@@ -31,7 +31,8 @@ does not belong in them.
 Version numbers are assigned only when a tranche ships. Planned tranches below
 are ordered but unversioned.
 
-Current package version: **0.21.10**. Plugin packages per model folder, served-model parity, reasoning-span loss
+Current package version: **0.22.0**. The multimodal Studio provider, independent
+evaluation and verified offline exports are released. Plugin packages per model folder, served-model parity, reasoning-span loss
 masking, free-text rollouts, filtered imitation, environment-verified GRPO,
 regular-expression LoRA targets,
 spec-checked adapter export, processor-aware SFT trainers,
