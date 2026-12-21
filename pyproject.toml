@@ -13,7 +13,7 @@ keywords = [
   "mlops", "machine-learning", "pytorch", "transformers", "cli",
   "edge-ai", "synthetic-data", "structured-output", "validator",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 authors = [
   { name = "Nedal Elghamry" }
@@ -23,7 +23,6 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -75,6 +74,8 @@ ml = [
   # trainer and predictor calls.
   "transformers>=5.5",
   "datasets>=2.19",
+  # Security floor for the lock implementation used by the ML dependencies.
+  "filelock>=4.3.0",
   "tokenizers>=0.19",
   "safetensors>=0.4",
   "accelerate>=0.30",
@@ -102,9 +103,9 @@ vision = [
   # Multitask vision (classification / detection / pose) + ONNX export.
   # Also install [ml].
   "torchvision>=0.18",
-  # pillow and onnx floors are security floors: the previous ones admitted
-  # 35 and 18 known advisories respectively.
-  "pillow>=12.3",
+  # Security floors for the image, ONNX and transitive Torch lock libraries.
+  "pillow>=13.0.0",
+  "filelock>=4.3.0",
   "onnx>=1.22",
   "onnxscript>=0.1.0",
   "onnxruntime>=1.18",
@@ -113,6 +114,10 @@ vllm = [
   # OpenAI-compatible VLM serving for examples/vision-vlm.
   # Linux-only (use the nvidia-ai-iot container on Jetson).
   "vllm>=0.10; platform_system=='Linux'",
+  # Security floors for vLLM transitive dependencies.
+  "dnspython>=2.9.2; platform_system=='Linux'",
+  "filelock>=4.3.0; platform_system=='Linux'",
+  "pillow>=13.0.0; platform_system=='Linux'",
 ]
 
 [tool.setuptools.packages.find]
@@ -131,7 +136,7 @@ maatml = ["py.typed"]
 # function bodies went unchecked and inert `type: ignore` comments accumulated.
 # Every setting below passes today, verified both with and without the ML stack
 # installed (mypy --python-executable against a torch/transformers venv).
-python_version = "3.10"
+python_version = "3.11"
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_redundant_casts = true

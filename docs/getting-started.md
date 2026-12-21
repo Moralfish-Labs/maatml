@@ -8,6 +8,8 @@ best run on a GPU. Use the smoke tier to check the pipeline first.
 
 ## 1. Install
 
+Use Python 3.11 or later.
+
 ```bash
 git clone https://github.com/Moralfish-Labs/maatml.git
 cd maatml
