@@ -8,10 +8,41 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-21
+
+### Added
+
+- The `maatml-studio` provider gives the MaatML Neyru app a Python interface
+  for text, vision and vision-language projects, dataset editing, recipe
+  inspection, training snapshots, experiments and local or Slurm job
+  orchestration through Neyru Flow.
+- Studio supports content-addressed image uploads, separate immutable labeled
+  evaluation sets with training-overlap checks, cached predictions and
+  comparison reports.
+- Studio verifies gated export manifests, streams verified TAR bundles and runs
+  single-example or batch offline inference against exported models.
+- `maatml evaluate --no-record-gates` preserves production gate evidence when
+  evaluating a separate population. `maatml export --parity-prepared` checks
+  the exported model against the frozen test split. `maatml infer` predicts a
+  staged Studio input from a verified local export without starting a service.
+- The vision example has a blocking `positive_scene_recall_50` quality gate
+  that requires correct detections in scenes with labeled objects. Empty scenes
+  cannot inflate this metric.
+
 ### Changed
 
 - Require Python 3.11 or later to support current security releases of Pillow,
   filelock and dnspython.
+
+### Fixed
+
+- The multitask vision detector encodes integer heatmap peaks and fractional
+  offsets separately, uses higher-resolution features for detection and
+  applies cosine learning-rate scheduling. This fixes the empty-detection
+  training failure.
+- Vision-language training and prediction honor per-sample prompts.
+- Studio refuses unsupported non-POSIX provider operations and bundle downloads
+  where no-follow file opens are unavailable.
 
 ### Security
 

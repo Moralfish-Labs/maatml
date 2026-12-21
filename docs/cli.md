@@ -2,7 +2,8 @@
 
 Run `maatml --version` to identify the installed package and
 `maatml COMMAND --help` for its full option list. These docs describe
-**0.21.10**, including plugin packages installed per model folder, served-model parity, free-text rollouts, environment-verified GRPO, spec-checked adapter export, multimodal GGUF companions, checkpoint snapshots, corrective training inputs and evaluation population safeguards. `maatml --debug COMMAND` includes tracebacks for input errors.
+**0.22.0**, including the [Studio provider](studio.md), independent evaluation,
+verified offline exports and plugin packages installed per model folder, served-model parity, free-text rollouts, environment-verified GRPO, spec-checked adapter export, multimodal GGUF companions, checkpoint snapshots, corrective training inputs and evaluation population safeguards. `maatml --debug COMMAND` includes tracebacks for input errors.
 
 Most commands take a folder containing `model.yml`. Paths declared in that
 file resolve relative to the model folder. Replace placeholders such as
@@ -27,9 +28,10 @@ file resolve relative to the model folder. Replace placeholders such as
 | `maatml prepare MODEL` | Write train, val and test splits (including optional `dataset.train_samples`), benchmark identity and corpus lock. |
 | `maatml train MODEL` | Train (`causal_sft`, `seq2seq`, `multi_head_classifier`, `dpo`, `orpo`, `diffusion_lora`, `filtered_imitation`, `grpo`, or plugin architectures); `--smoke`, `--device`, `--seed`, `--seeds`, `--resume`, `--progress-file` and `--set` configure the run. |
 | `maatml sweep MODEL --param training.learning_rate=1e-4,3e-4` | Run a bounded grid of training recipes; use `--max-trials` to cap work. |
-| `maatml evaluate MODEL --checkpoint RUN_ID --gate` | Score a checkpoint or live OpenAI-compatible server (`served_http` / `serve_parity`) and fail on blocking gates; `--cache` preserves per-row predictions and `prediction_context`, `--out DIR` writes reports separately, `--batch-size N` enables batched prediction, `--strict-population` refuses mismatched gate populations, `--blind` spends the blind split once, `--where FIELD=VALUE` reads only the split's matching rows (named, recorded and hashed as their own population; refused on test and with `--blind`), and `--set` overrides config (refused with `--gate`/`--blind`). |
-| `maatml export MODEL --checkpoint RUN_ID --format safetensors` | Write a portable bundle and manifest (`safetensors`, `gguf`, `mlx`, `adapter`, or plugin formats like `onnx`); `--parity` re-checks `evaluation.gates` on `benchmark_samples`. |
+| `maatml evaluate MODEL --checkpoint RUN_ID --gate` | Score a checkpoint or live OpenAI-compatible server (`served_http` / `serve_parity`) and fail on blocking gates; `--cache` preserves per-row predictions and `prediction_context`, `--no-record-gates` leaves production gate evidence intact, `--out DIR` writes reports separately, `--batch-size N` enables batched prediction, `--strict-population` refuses mismatched gate populations, `--blind` spends the blind split once, `--where FIELD=VALUE` reads only the split's matching rows (named, recorded and hashed as their own population; refused on test and with `--blind`), and `--set` overrides config (refused with `--gate`/`--blind`). |
+| `maatml export MODEL --checkpoint RUN_ID --format safetensors` | Write a portable bundle and manifest (`safetensors`, `gguf`, `mlx`, `adapter`, or plugin formats like `onnx`); `--parity` re-checks `evaluation.gates` on `benchmark_samples`; `--parity-prepared` checks the frozen prepared test split. |
 | `maatml verify EXPORT` | Check listed manifest file hashes and flag unlisted files under the export directory. |
+| `maatml infer MODEL --checkpoint RUN_ID --request-id ID --sha256 HASH` | Predict a staged Studio input offline from a verified local export. |
 | `maatml compile EXPORT --target NAME --out TARGET --require-gated` | Invoke a registered target compiler with production gate evidence required. |
 | `maatml manifest amend EXPORT EXPORT/model.gguf --format gguf` | Add an artifact's checksum while preserving existing gate evidence. |
 | `maatml serve MODEL --checkpoint RUN_ID --enforce` | Start inference with the selected backend (`http`, `anthropic`, or a plugin); the default HTTP backend rejects invalid predictions with HTTP 422. |
