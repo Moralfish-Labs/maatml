@@ -5,7 +5,7 @@ import io
 from pathlib import Path
 
 import pytest
-from test_studio_provider import JOB, OWNER, call, create
+from test_studio_provider import JOB, OWNER, call, create, requires_posix
 
 from maatml.studio import media, staging
 
@@ -34,6 +34,7 @@ def test_multitask_geometry() -> None:
         staging.arguments("train", {"imageSize": 1.5})
 
 
+@requires_posix
 def test_upload_review_and_incremental_remote_snapshot(tmp_path: Path) -> None:
     image = pytest.importorskip("PIL.Image")
     (tmp_path / "model.yml").write_text(

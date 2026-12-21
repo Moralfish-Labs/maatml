@@ -214,6 +214,8 @@ def bundle_chunk(output: Path, q: Object) -> Object:
     offset = q.get("offset")
     if type(offset) is not int or not 0 <= offset < archive.total:
         raise ValueError("Invalid bundle offset")
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise ValueError("Bundle download requires no-follow file opens")
     end = min(offset + _CHUNK, archive.total)
     # Zero initialization supplies the padding after each file and the TAR terminator.
     data = bytearray(end - offset)

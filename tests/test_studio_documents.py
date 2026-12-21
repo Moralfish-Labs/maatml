@@ -4,7 +4,7 @@ import base64
 import json
 
 import pytest
-from test_studio_provider import OWNER, call, create
+from test_studio_provider import OWNER, call, create, requires_posix
 
 from maatml.studio.common import encode, sha256
 
@@ -27,6 +27,7 @@ def project(tmp_path):
     return {"project": project["project"]}, root
 
 
+@requires_posix
 def test_version_and_two_megabyte_chunks(tmp_path, project):
     request, root = project
     draft = root / "projects" / request["project"] / "draft.jsonl"
@@ -58,6 +59,7 @@ def test_version_and_two_megabyte_chunks(tmp_path, project):
     assert "changed" in reason
 
 
+@requires_posix
 def test_immutable_reports_and_error_exports(tmp_path, project):
     request, root = project
     run = {

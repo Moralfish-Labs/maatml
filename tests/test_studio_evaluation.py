@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_studio_provider import FINISHED, JOB, call, create
+from test_studio_provider import FINISHED, JOB, call, create, requires_posix
 from typer.testing import CliRunner
 
 from maatml.cli import app
@@ -17,6 +17,7 @@ FIELDS = {"requestField": "input", "targetField": "label"}
 TARGET = {"category": "access", "team": "identity", "priority": "p4"}
 
 
+@requires_posix
 def test_named_sets_and_predictions(tmp_path: Path) -> None:
     (tmp_path / "model.yml").write_text("name: demo")
     (tmp_path / "seed.jsonl").write_text('{"input":"training","label":1}')

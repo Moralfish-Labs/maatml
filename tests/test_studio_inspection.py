@@ -4,12 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
-from test_studio_provider import JOB, call, create
+from test_studio_provider import JOB, call, create, requires_posix
 
 from maatml.studio import staging
 from maatml.studio.common import encode
 
 
+@requires_posix
 def test_recipe_review_and_snapshot(tmp_path: Path) -> None:
     (tmp_path / "model.yml").write_text(
         "base_model: ./qwen3\ntraining: {grad_accum: 2, precision: bf16}\n"
@@ -72,6 +73,7 @@ def test_training_override_bounds() -> None:
             staging.arguments("train", {"saveSteps": value})
 
 
+@requires_posix
 def test_training_cancel_requires_matching_mode(tmp_path: Path) -> None:
     (tmp_path / "maatml.json").write_text('{"templates":[]}')
     run = tmp_path / "maatml" / ("a" * 64) / "projects/example/runs/train1"

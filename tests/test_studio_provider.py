@@ -1,6 +1,7 @@
 """Exercise the studio JSON-lines protocol across fresh provider processes."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from maatml.training.checkpoint_snapshot import publish_sft_checkpoint
+
+requires_posix = pytest.mark.skipif(os.name != "posix", reason="Studio requires POSIX file locks")
 
 OWNER = "a" * 64
 JOB = {"id": "job-1", "startedAt": 1, "status": "running"}
@@ -73,7 +76,8 @@ def training(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "action", ["train", "prepare", "export", "serve", "resume", "evaluate", "stop"]
+    "action",
+    ["train", "prepare", "export", "serve", "resume", "evaluate", "stop", "cancelTraining"],
 )
 def test_authorization_precedes_staging(tmp_path, action):
     reason, _ = call(tmp_path, {"action": action}, error=True)
@@ -81,6 +85,15 @@ def test_authorization_precedes_staging(tmp_path, action):
     assert not (tmp_path / "maatml").exists()
 
 
+@pytest.mark.skipif(os.name == "posix", reason="Studio is supported on POSIX")
+def test_unsupported_host_refuses_before_creating_storage(tmp_path):
+    (tmp_path / "maatml.json").write_text('{"templates":[]}')
+    reason, ops = call(tmp_path, {"action": "list"}, error=True)
+    assert "POSIX file locks" in reason
+    assert not ops and not (tmp_path / "maatml").exists()
+
+
+@requires_posix
 def test_job_control_stays_with_host(tmp_path):
     project = tmp_path / "maatml" / OWNER / "projects/example"
     server = project / "runs/server"
@@ -97,6 +110,7 @@ def test_job_control_stays_with_host(tmp_path):
     assert call(tmp_path, stop, "cancel", replies=[{"result": None}]) == ({"id": "server"}, cancel)
 
 
+@requires_posix
 def test_invalid_paths_and_overrides(tmp_path, training):
     reason, _ = call(tmp_path, {"action": "open", "project": "../../account"}, error=True)
     assert "identifier" in reason
@@ -108,6 +122,7 @@ def test_invalid_paths_and_overrides(tmp_path, training):
     assert not (tmp_path / "maatml" / OWNER / "work").exists()
 
 
+@requires_posix
 def test_snapshots_transfers_reconnect_and_download(tmp_path, training):
     remote = tmp_path / "cluster"
     req = {**training, "target": "gpu"}
@@ -173,6 +188,7 @@ def test_snapshots_transfers_reconnect_and_download(tmp_path, training):
     assert offline["runs"][0]["report"]["metrics"]["accuracy"] == 0.97
 
 
+@requires_posix
 def test_resume_verifies_optimizer_state(tmp_path, training):
     run, [spec] = call(tmp_path, training, "submit", replies=[{"result": JOB}])
     checkpoint = Path(spec["cwd"]) / "output/checkpoints/train/checkpoint-20"
@@ -198,6 +214,7 @@ def test_resume_verifies_optimizer_state(tmp_path, training):
     assert "checkpoint" in reason.lower()
 
 
+@requires_posix
 def test_prepare_real_recipe(tmp_path):
     example = Path(__file__).resolve().parents[1] / "examples/support-ticket-triage"
     template = {
@@ -245,6 +262,7 @@ def test_prepare_real_recipe(tmp_path):
     assert saved["status"] == "succeeded"
 
 
+@requires_posix
 def test_owner_storage_cannot_redirect_to_another_account(tmp_path):
     (tmp_path / "maatml.json").write_text('{"templates":[]}')
     storage = tmp_path / "maatml"
@@ -257,6 +275,7 @@ def test_owner_storage_cannot_redirect_to_another_account(tmp_path):
 
 
 @pytest.mark.parametrize("action", ["evaluate", "export", "serve"])
+@requires_posix
 def test_followup_reuses_frozen_inputs_and_rejects_changes(tmp_path, training, action):
     run, [spec] = call(tmp_path, training, "submit", replies=[{"result": JOB}])
     work = Path(spec["cwd"])

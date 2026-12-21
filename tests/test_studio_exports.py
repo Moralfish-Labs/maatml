@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 import tarfile
 from hashlib import sha256
 
@@ -31,6 +32,9 @@ def bundle(tmp_path):
     return root
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "O_NOFOLLOW"), reason="Secure download requires no-follow opens"
+)
 def test_bundle_ranges_preserve_manifest_and_weights(tmp_path, bundle, monkeypatch):
     monkeypatch.setattr(exports, "_CHUNK", 713)
     q = {"checkpoint": "run-1"}
@@ -49,6 +53,14 @@ def test_bundle_ranges_preserve_manifest_and_weights(tmp_path, bundle, monkeypat
         assert archive.getnames() == ["manifest.json", "nested/weights"]
         for file in archive.getnames():
             assert archive.extractfile(file).read() == (bundle / file).read_bytes()
+
+
+def test_refuse_download_without_no_follow(tmp_path, bundle, monkeypatch):
+    q = {"checkpoint": "run-1"}
+    version = exports.verify_export(tmp_path, q)["version"]
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    with pytest.raises(ValueError, match="no-follow"):
+        exports.bundle_chunk(tmp_path, dict(q, version=version, offset=0))
 
 
 def test_refuse_mutation_after_verification(tmp_path, bundle):
