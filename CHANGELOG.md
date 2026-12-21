@@ -15,6 +15,10 @@ for the Python package and per-model versions under `examples/`.
 
 ### Security
 
+- Require vLLM 0.32.0 or later and setuptools 84.1.0 or later for package
+  builds and compatible ML runtime environments. vLLM still pins setuptools
+  below 81 on Linux with Python 3.12 or later.
+
 - Require the patched Pillow, filelock and dnspython versions in the optional
   vision, ML and vLLM dependency groups that use them.
 
