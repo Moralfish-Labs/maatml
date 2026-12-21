@@ -8,7 +8,7 @@ model_id: vision-vlm
 task: vision_description
 architecture: vlm_sft
 runtime: vllm
-version: 0.1.0
+version: 0.2.0
 description: >-
   Small vision-language model (SmolVLM-256M) that describes synthetic scenes
   in one sentence; HF export is directly servable by vLLM.

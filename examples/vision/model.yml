@@ -8,7 +8,7 @@ name: vision
 model_id: vision
 task: vision_multitask
 architecture: vision_multitask
-version: 0.1.0
+version: 0.2.0
 description: >-
   Multitask vision model (scene classification + shape detection + pose)
   trained on deterministic synthetic scenes; ONNX-exportable for Jetson.
