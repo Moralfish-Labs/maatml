@@ -1,4 +1,4 @@
-"""Metrics for multitask vision: scene accuracy, VOC-style mAP@0.5, PCK@0.2."""
+"""Scene accuracy, per-image mAP, positive-scene recall and pose PCK."""
 
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ def _iou(a: Sequence[float], b: Sequence[float]) -> float:
     inter = iw * ih
     area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
     area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
-    return inter / (area_a + area_b - inter + 1e-9)
+    union = area_a + area_b - inter
+    return inter / union if union > 0 else 0.0
 
 
 def _ap_for_class(
@@ -117,6 +118,7 @@ def compute_vision_metrics(row_results: Sequence[Any]) -> dict[str, float]:
         return {
             "scene_accuracy": 0.0,
             "map_50": 0.0,
+            "positive_scene_recall_50": 0.0,
             "pck_0_2": 0.0,
             "all_layers_pass_rate": 0.0,
         }
@@ -124,9 +126,8 @@ def compute_vision_metrics(row_results: Sequence[Any]) -> dict[str, float]:
     scene_correct = 0
     pck_sum = 0.0
     layers_ok = 0
-    # Collect detections per class across the whole set for mAP.
-    # For image-level mAP we accumulate all preds/gts with image ids, simple
-    # VOC-style: concatenate all boxes per class (approx for synthetic small sets).
+    positive_scenes = 0
+    detected_scenes = 0
     per_image_aps: list[float] = []
 
     for item in row_results:
@@ -158,6 +159,11 @@ def compute_vision_metrics(row_results: Sequence[Any]) -> dict[str, float]:
             if gts or preds:
                 class_aps.append(_ap_for_class(preds, gts, 0.5))
         per_image_aps.append(sum(class_aps) / len(class_aps) if class_aps else 1.0)
+        if exp_dets:
+            positive_scenes += 1
+            # A present class has nonzero AP exactly when it has a true positive.
+            if any(class_aps):
+                detected_scenes += 1
 
         exp_pose = (expected.get("pose") or {}).get("keypoints") or []
         pred_pose = (pred.get("pose") or {}).get("keypoints") or []
@@ -166,6 +172,7 @@ def compute_vision_metrics(row_results: Sequence[Any]) -> dict[str, float]:
     return {
         "scene_accuracy": scene_correct / n,
         "map_50": (sum(per_image_aps) / n) if n else 0.0,
+        "positive_scene_recall_50": detected_scenes / positive_scenes if positive_scenes else 0.0,
         "pck_0_2": pck_sum / n,
         "all_layers_pass_rate": layers_ok / n,
     }

@@ -212,6 +212,36 @@ def test_markdown_summary_renders_sample_failures(tmp_path: Path) -> None:
     assert "fix: use one of: 'plain', 'gradient'" in body
 
 
+def test_positive_scene_recall(plugin) -> None:
+    from vision_plugin.metrics import compute_vision_metrics
+
+    def scene(expected, predicted):
+        return {
+            "row": {"expected": {"detections": expected}},
+            "gen_text": json.dumps({"detections": predicted}),
+        }
+
+    circle = {"label": "circle", "box": [0, 0, 1, 1]}
+    square = {"label": "square", "box": [0, 0, 1, 1]}
+    half = {"label": "circle", "box": [0, 0, 1, 0.5]}
+    empty = scene([], [])
+    missed = scene([circle], [])
+    key = "positive_scene_recall_50"
+    assert compute_vision_metrics([])[key] == 0
+    assert compute_vision_metrics([empty])[key] == 0
+    baseline = compute_vision_metrics([empty] * 28 + [missed] * 72)
+    assert baseline["map_50"] == 0.28
+    assert baseline[key] == 0
+    rows = [
+        empty,
+        scene([circle, square], [half]),
+        scene([circle, square], [circle, square]),
+        scene([circle], [square]),
+        scene([circle], [dict(half, box=[0, 0, 1, 0.49])]),
+    ]
+    assert compute_vision_metrics(rows)[key] == 0.5
+
+
 def test_metrics_perfect_match(plugin) -> None:
     from vision_plugin.metrics import compute_vision_metrics
 
@@ -381,6 +411,7 @@ def test_scaffold_hook_produces_a_valid_folder(tmp_path: Path, plugin) -> None:
     body = (target / "model.yml").read_text(encoding="utf-8")
     assert "backbone: mobilenet_v3_large" in body
     assert "generator: synthetic_scenes" in body
+    assert "positive_scene_recall_50: 0.5" in body
     assert "CHANGE_ME" not in body
     # The scaffolded schema is the one the validator and generator were written
     # against, not a lookalike: a copy that drifts makes datagen reject every

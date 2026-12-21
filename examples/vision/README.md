@@ -97,12 +97,24 @@ subset via ingest rather than streaming 20 GB in core.
 
 ## Quality gates
 
+The detector learns a heatmap peak at the integer cell containing each
+object center and predicts the fractional offset separately. New models
+use intermediate MobileNet features for detection. Older checkpoints
+retain the original detection head when loaded. The training learning
+rate follows a cosine schedule across epochs to refine box locations.
+
 | Metric | Gate | Meaning |
 |---|---|---|
 | `all_layers_pass_rate` | >= 0.97 | every validator layer passed |
 | `map_50` | >= 0.18 | VOC-style mAP @ IoU 0.5 |
+| `positive_scene_recall_50` | >= 0.50 | Fraction of scenes with labeled objects that have at least one correct-class match at IoU >= 0.5 |
 | `pck_0_2` | >= 0.33 | pose PCK @ 0.2 x person diagonal |
 | `scene_accuracy` | >= 0.97 | background-style classification |
+
+An empty prediction on an empty scene earns full per-image AP. Positive-scene
+recall excludes these scenes and counts each positive scene once, regardless
+of its object count. If no scenes have labeled objects, recall is zero and
+the gate fails.
 
 The table reflects the configured example gates, not a fresh measurement.
 After changing the corpus, evaluate an explicit run and derive supported
@@ -142,6 +154,6 @@ The out-of-model contract is a 4-layer gate. Eval, serve (`?validate=1` /
 | `keypoints_missing` | 4 | not all 12 keypoint names present | include every name from `KEYPOINT_NAMES` |
 
 `all_layers_pass_rate` is the validator verdict (every required layer passed).
-`scene_accuracy`, `map_50`, and `pck_0_2` come from the metrics plugin and
+`scene_accuracy`, `map_50`, `positive_scene_recall_50`, and `pck_0_2` come from the metrics plugin and
 compare predictions against gold — a row can pass the validator and still
 lose on accuracy.
