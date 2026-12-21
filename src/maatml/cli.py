@@ -446,6 +446,11 @@ def cmd_evaluate(
         "--gate",
         help="Enforce evaluation.gates minima; exit non-zero on failure",
     ),
+    no_record_gates: bool = typer.Option(
+        False,
+        "--no-record-gates",
+        help="Keep this evaluation report separate from the training run's gate record",
+    ),
     max_regression: list[str] = typer.Option(
         [],
         "--max-regression",
@@ -544,6 +549,7 @@ def cmd_evaluate(
             limit=limit,
             gate=gate,
             cache_predictions=cache,
+            record_gates=not no_record_gates,
             strict_population=strict_population,
             blind=blind,
             force=force,
@@ -602,6 +608,24 @@ def cmd_evaluate(
         raise typer.Exit(code=1)
 
 
+@app.command("infer")
+def cmd_infer(
+    model_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    checkpoint: str = typer.Option(..., "--checkpoint"),
+    request_id: str = typer.Option(..., "--request-id"),
+    fingerprint: str = typer.Option(..., "--sha256"),
+) -> None:
+    """Predict one staged Studio input from a verified local export, without serving."""
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ.pop("MAATML_VLLM_ENDPOINT", None)
+    from .studio.inference import predict
+
+    md = load_model_def(model_dir)
+    _boot_plugins(md)
+    predict(md, checkpoint, request_id, fingerprint)
+
+
 @app.command("export")
 def cmd_export(
     model_dir: Path = typer.Argument(..., exists=True, file_okay=False),
@@ -620,6 +644,11 @@ def cmd_export(
         "--out",
         help="Export directory (default: <model-dir>/output/export/<run_id>)",
     ),
+    parity_prepared: bool = typer.Option(
+        False,
+        "--parity-prepared",
+        help="Gate the export on the frozen test split and keep its report separate",
+    ),
     parity: bool = typer.Option(
         False,
         "--parity",
@@ -633,6 +662,8 @@ def cmd_export(
     from .export.bundle import export_model, run_parity_check
     from .runs import run_id_for_checkpoint
 
+    if parity and parity_prepared:
+        raise typer.BadParameter("Choose one parity population")
     ckpt = resolve_checkpoint(md, checkpoint)
     run_id = run_id_for_checkpoint(md, ckpt)
     out_dir = out if out is not None else (md.output_dir / "export" / run_id)
@@ -642,6 +673,24 @@ def cmd_export(
         console.print(f"[red]export failed[/] {exc}")
         raise typer.Exit(code=1) from exc
     console.print(f"[green]exported[/] {out_dir}")
+
+    if parity_prepared:
+        from .evaluation.runner import evaluate_model
+
+        report, report_path = evaluate_model(
+            md,
+            checkpoint=str(out_dir.resolve()),
+            split="test",
+            gate=True,
+            record_gates=False,
+            cache_predictions=False,
+            device=device,
+            out_dir=md.output_dir / "studio-parity" / run_id,
+        )
+        if report.passed is not True:
+            console.print(f"[red]export parity gates failed[/] {report_path}")
+            raise typer.Exit(code=1)
+        console.print(f"[green]export parity gates passed[/] {report_path}")
 
     if parity:
         result = run_parity_check(md, out_dir, device=device)

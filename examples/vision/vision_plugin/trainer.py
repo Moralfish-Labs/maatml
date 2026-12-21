@@ -82,7 +82,12 @@ def train_vision_multitask(
     elif cfg_train.get("seed") is not None:
         torch.manual_seed(int(cfg_train["seed"]))
 
-    ds = VisionSceneDataset.build(rows, model_dir=model_def.model_dir, cfg=mt_cfg, limit=None)
+    brightness = cfg_train.get("brightness_percent", 0)
+    if type(brightness) is not int or not 0 <= brightness <= 20:
+        raise ValueError("Brightness augmentation must be between 0 and 20 percent")
+    ds = VisionSceneDataset.build(
+        rows, model_dir=model_def.model_dir, cfg=mt_cfg, brightness_percent=brightness
+    )
     batch_size = int(cfg_train.get("batch_size") or 4)
     workers = (
         0
@@ -110,6 +115,9 @@ def train_vision_multitask(
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
 
     epochs = int(cfg_train.get("epochs") or 1)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=epochs, eta_min=lr * 0.05
+    )
     max_steps = int(cfg_train.get("max_steps") or -1)
     log_every = int(cfg_train.get("logging_steps") or 10)
 
@@ -163,6 +171,7 @@ def train_vision_multitask(
                     }
                 if max_steps > 0 and global_step >= max_steps:
                     break
+            schedule.step()
             if max_steps > 0 and global_step >= max_steps:
                 break
         metrics.setdefault("loss", last_loss)

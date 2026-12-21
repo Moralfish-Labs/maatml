@@ -45,7 +45,9 @@ def encode_targets(
             continue
         ci = label_to_idx[label]
         sigma = max(1.0, (bw + bh) / 6.0)
-        g = _gaussian2d(hm_size, hm_size, cx, cy, sigma)
+        # Focal loss counts only unit peaks. Keep the fractional displacement
+        # exclusively in the offset target at the same grid cell.
+        g = _gaussian2d(hm_size, hm_size, ix, iy, sigma)
         heatmaps[ci] = np.maximum(heatmaps[ci], g.astype(np.float32))
         sizes[0, iy, ix] = bw
         sizes[1, iy, ix] = bh
@@ -72,7 +74,7 @@ def encode_targets(
     }
 
 
-def _load_image(path: Path, size: int):
+def _load_image(path: Path, size: int, brightness: float = 1.0):
     import numpy as np
     from PIL import Image
 
@@ -80,6 +82,8 @@ def _load_image(path: Path, size: int):
     if img.size != (size, size):
         img = img.resize((size, size), Image.BILINEAR)
     arr = np.asarray(img, dtype=np.float32) / 255.0
+    if brightness != 1.0:
+        arr = np.clip(arr * brightness, 0.0, 1.0)
     # ImageNet normalize
     mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -157,6 +161,7 @@ class VisionSceneDataset:
         model_dir: Path,
         cfg: MultitaskConfig,
         limit: Optional[int] = None,
+        brightness_percent: int = 0,
     ):
         import torch
         from torch.utils.data import Dataset
@@ -174,7 +179,10 @@ class VisionSceneDataset:
                 row = self.rows[idx]
                 rel = row.get("image")
                 path = self.model_dir / rel if not Path(rel).is_absolute() else Path(rel)
-                image = torch.from_numpy(_load_image(path, self.cfg.image_size))
+                factor = 1.0
+                if brightness_percent:
+                    factor += (torch.rand(1).item() * 2 - 1) * brightness_percent / 100
+                image = torch.from_numpy(_load_image(path, self.cfg.image_size, factor))
                 targets = encode_targets(row.get("expected") or {}, self.cfg)
                 return {
                     "image": image,

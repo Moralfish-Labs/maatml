@@ -148,7 +148,12 @@ def scaffold_vision_multitask(target_dir: Path, *, architecture: str, name: str)
                 "predictor": "vision_multitask",
                 "validator": "vision_scene",
                 "metrics": "vision_scene",
-                "gates": {"scene_accuracy": 0.85, "map_50": 0.15, "pck_0_2": 0.15},
+                "gates": {
+                    "scene_accuracy": 0.85,
+                    "map_50": 0.15,
+                    "positive_scene_recall_50": 0.50,
+                    "pck_0_2": 0.15,
+                },
             },
             "packaging": {
                 "max_input_tokens": 1,

@@ -8,7 +8,7 @@ name: vision
 model_id: vision
 task: vision_multitask
 architecture: vision_multitask
-version: 0.1.0
+version: 0.2.0
 description: >-
   Multitask vision model (scene classification + shape detection + pose)
   trained on deterministic synthetic scenes; ONNX-exportable for Jetson.
@@ -40,6 +40,7 @@ evaluation:
     scene_accuracy: 0.97        # measured 1.000
     all_layers_pass_rate: 0.97  # measured 1.000
     map_50: 0.18                # measured 0.213
+    positive_scene_recall_50: 0.50  # Require a match in at least half the positive scenes.
     pck_0_2: 0.33               # measured 0.389
 
 training:

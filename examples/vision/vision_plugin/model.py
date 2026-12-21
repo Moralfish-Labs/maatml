@@ -29,6 +29,7 @@ class MultitaskConfig:
         default_factory=lambda: {"scene": 1.0, "detect": 1.0, "pose": 1.0}
     )
     score_thresh: float = 0.25
+    local_detector: bool = True
 
     @property
     def heatmap_size(self) -> int:
@@ -40,7 +41,10 @@ class MultitaskConfig:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "MultitaskConfig":
         known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
-        return cls(**{k: v for k, v in raw.items() if k in known})
+        # Checkpoints predating the local head used the final backbone output.
+        values = {k: v for k, v in raw.items() if k in known}
+        values.setdefault("local_detector", False)
+        return cls(**values)
 
     @classmethod
     def from_model_def(cls, model_def: Any) -> "MultitaskConfig":
@@ -105,32 +109,57 @@ class MultitaskNet:
                 n_shape = len(config.shape_labels)
                 n_kpts = len(config.keypoint_names)
 
-                # 2× upsample → finer heatmaps (stride 16 instead of 32).
-                self.det_upsample = nn.Sequential(
-                    nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False),
-                    nn.Conv2d(feat_dim, feat_dim, 3, padding=1),
-                    nn.ReLU(inplace=True),
-                )
+                # Keep small shapes spatially resolved. Branch at stride 8,
+                # before the classifier's last two downsampling stages.
+                self.det_stage = 6 if config.backbone == "mobilenet_v3_large" else 3
+                if config.local_detector:
+                    det_dim = 96
+                    self.det_local = nn.Sequential(
+                        nn.Conv2d(
+                            backbone[self.det_stage].out_channels,
+                            det_dim,
+                            3,
+                            stride=2,
+                            padding=1,
+                            bias=False,
+                        ),
+                        nn.BatchNorm2d(det_dim),
+                        nn.ReLU(inplace=True),
+                        nn.Conv2d(det_dim, det_dim, 3, padding=1, bias=False),
+                        nn.BatchNorm2d(det_dim),
+                        nn.ReLU(inplace=True),
+                    )
+                else:
+                    det_dim = feat_dim
+                    self.det_upsample = nn.Sequential(
+                        nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False),
+                        nn.Conv2d(feat_dim, feat_dim, 3, padding=1),
+                        nn.ReLU(inplace=True),
+                    )
                 self.scene_head = nn.Sequential(
                     nn.AdaptiveAvgPool2d(1),
                     nn.Flatten(),
                     nn.Linear(feat_dim, n_scene),
                 )
                 self.det_heatmap = nn.Sequential(
-                    nn.Conv2d(feat_dim, 128, 3, padding=1),
+                    nn.Conv2d(det_dim, 128, 3, padding=1),
                     nn.ReLU(inplace=True),
                     nn.Conv2d(128, n_shape, 1),
                 )
                 self.det_size = nn.Sequential(
-                    nn.Conv2d(feat_dim, 128, 3, padding=1),
+                    nn.Conv2d(det_dim, 128, 3, padding=1),
                     nn.ReLU(inplace=True),
                     nn.Conv2d(128, 2, 1),
                 )
                 self.det_offset = nn.Sequential(
-                    nn.Conv2d(feat_dim, 128, 3, padding=1),
+                    nn.Conv2d(det_dim, 128, 3, padding=1),
                     nn.ReLU(inplace=True),
                     nn.Conv2d(128, 2, 1),
                 )
+                if config.local_detector:
+                    # Start with sparse object probabilities and centered offsets.
+                    nn.init.constant_(self.det_heatmap[-1].bias, -2.19)
+                    nn.init.constant_(self.det_offset[-1].bias, 0.5)
                 self.pose_head = nn.Sequential(
                     nn.AdaptiveAvgPool2d(1),
                     nn.Flatten(),
@@ -140,11 +169,18 @@ class MultitaskNet:
                 )
 
             def forward(self, x: "torch.Tensor") -> dict[str, "torch.Tensor"]:
-                feats = self.backbone(x)
+                if self.config.local_detector:
+                    feats = x
+                    for index, block in enumerate(self.backbone):
+                        feats = block(feats)
+                        if index == self.det_stage:
+                            det_feats = self.det_local(feats)
+                else:
+                    feats = self.backbone(x)
+                    det_feats = self.det_upsample(feats)
                 if feats.ndim != 4:
                     raise RuntimeError(f"Expected 4D features, got {tuple(feats.shape)}")
                 scene_logits = self.scene_head(feats)
-                det_feats = self.det_upsample(feats)
                 heatmaps = self.det_heatmap(det_feats)
                 sizes = self.det_size(det_feats)
                 offsets = self.det_offset(det_feats)

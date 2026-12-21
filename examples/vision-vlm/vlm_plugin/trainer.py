@@ -209,7 +209,7 @@ def train_vlm_sft(
                 assistant = target.get("description") or json.dumps(target)
             else:
                 assistant = str(target)
-            messages = _build_messages(user_text, assistant)
+            messages = _build_messages(row.get("prompt") or user_text, assistant)
             return {"image": image, "messages": messages, "sample_id": row.get("sample_id")}
 
     def collate(batch: list[dict[str, Any]]) -> dict[str, Any]:
