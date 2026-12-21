@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=83.0.0", "wheel"]
+requires = ["setuptools>=84.1.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -76,6 +76,9 @@ ml = [
   "datasets>=2.19",
   # Security floor for the lock implementation used by the ML dependencies.
   "filelock>=4.3.0",
+  # The Linux vLLM runtime requires setuptools<81 on Python 3.12+; the build
+  # backend has its own unconditional patched floor.
+  "setuptools>=84.1.0; sys_platform=='darwin' or sys_platform=='win32' or python_version<'3.12'",
   "tokenizers>=0.19",
   "safetensors>=0.4",
   "accelerate>=0.30",
@@ -106,6 +109,7 @@ vision = [
   # Security floors for the image, ONNX and transitive Torch lock libraries.
   "pillow>=13.0.0",
   "filelock>=4.3.0",
+  "setuptools>=84.1.0; sys_platform=='darwin' or sys_platform=='win32' or python_version<'3.12'",
   "onnx>=1.22",
   "onnxscript>=0.1.0",
   "onnxruntime>=1.18",
@@ -113,11 +117,12 @@ vision = [
 vllm = [
   # OpenAI-compatible VLM serving for examples/vision-vlm.
   # Linux-only (use the nvidia-ai-iot container on Jetson).
-  "vllm>=0.10; platform_system=='Linux'",
+  "vllm>=0.32.0; sys_platform=='linux'",
   # Security floors for vLLM transitive dependencies.
-  "dnspython>=2.9.2; platform_system=='Linux'",
-  "filelock>=4.3.0; platform_system=='Linux'",
-  "pillow>=13.0.0; platform_system=='Linux'",
+  "dnspython>=2.9.2; sys_platform=='linux'",
+  "filelock>=4.3.0; sys_platform=='linux'",
+  "pillow>=13.0.0; sys_platform=='linux'",
+  "setuptools>=84.1.0; sys_platform=='linux' and python_version<'3.12'",
 ]
 
 [tool.setuptools.packages.find]
