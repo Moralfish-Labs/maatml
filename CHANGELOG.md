@@ -8,6 +8,16 @@ for the Python package and per-model versions under `examples/`.
 
 ## [Unreleased]
 
+### Changed
+
+- Require Python 3.11 or later to support current security releases of Pillow,
+  filelock and dnspython.
+
+### Security
+
+- Require the patched Pillow, filelock and dnspython versions in the optional
+  vision, ML and vLLM dependency groups that use them.
+
 ## [0.21.10] - 2026-12-19
 
 ### Fixed

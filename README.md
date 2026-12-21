@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/maatml.svg)](https://pypi.org/project/maatml/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
 [![CI](https://github.com/Moralfish-Labs/maatml/actions/workflows/ci.yml/badge.svg)](https://github.com/Moralfish-Labs/maatml/actions/workflows/ci.yml)
 
 **Build task-specific models with checks you can inspect.** MaatML prepares
@@ -118,7 +118,7 @@ local device or cloud GPU, then export for the runtime your model supports.
 
 ## Requirements
 
-- **Python** 3.10+ (developed against 3.13)
+- **Python** 3.11+ (developed against 3.13)
 - **OS** macOS and Linux; Windows has a torch-free CLI/test CI job, not a
   demonstrated GPU training path
 - **Disk / memory** depend on the selected extras, base model, context length

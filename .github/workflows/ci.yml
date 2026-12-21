@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -86,7 +86,7 @@ jobs:
           # pillow on top of [dev] because the vision seed builders below
           # render their images with it. This job stays torch-free; the floor
           # is the one declared for the `vision` extra in pyproject.toml.
-          pip install -e ".[dev]" "pillow>=12.3"
+          pip install -e ".[dev]" "pillow>=13.0.0"
       # -rs prints the reason for every skip: the torch-gated tests must be
       # visibly skipped here, not silently absent.
       - name: Pytest
