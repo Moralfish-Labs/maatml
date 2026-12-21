@@ -46,6 +46,7 @@ dependencies = [
 # Console-script entry point so `maatml <cmd>` works from any shell after
 # `pip install maatml`.  Equivalent to `python -m maatml.cli <cmd>`.
 maatml = "maatml.cli:main"
+maatml-studio = "maatml.studio:main"
 
 [project.optional-dependencies]
 dev = [

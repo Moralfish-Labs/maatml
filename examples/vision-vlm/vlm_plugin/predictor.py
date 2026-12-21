@@ -162,15 +162,16 @@ class VisionVlmPredictor:
         if image_val is None:
             raise KeyError("row missing 'image' field")
         data = _resolve_image_bytes(image_val, model_dir=self.model_dir)
+        instruction = row.get("prompt") or self.user_prompt
         if self.backend == "vllm":
-            text = self._infer_vllm(data)
+            text = self._infer_vllm(data, instruction)
         elif self.backend == "transformers":
-            text = self._infer_transformers(data)
+            text = self._infer_transformers(data, instruction)
         else:
             raise RuntimeError(f"Unknown backend {self.backend!r}; call setup() first")
         return _normalize_description(text)
 
-    def _infer_transformers(self, data: bytes) -> str:
+    def _infer_transformers(self, data: bytes, instruction: str) -> str:
         import torch
 
         assert self.model is not None and self.processor is not None
@@ -180,7 +181,7 @@ class VisionVlmPredictor:
                 "role": "user",
                 "content": [
                     {"type": "image"},
-                    {"type": "text", "text": self.user_prompt},
+                    {"type": "text", "text": instruction},
                 ],
             }
         ]
@@ -199,7 +200,7 @@ class VisionVlmPredictor:
         new_tokens = generated[0, in_len:]
         return self.processor.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
 
-    def _infer_vllm(self, data: bytes) -> str:
+    def _infer_vllm(self, data: bytes, instruction: str) -> str:
         assert self.vllm_endpoint is not None
         b64 = base64.b64encode(data).decode("ascii")
         data_url = f"data:image/png;base64,{b64}"
@@ -209,7 +210,7 @@ class VisionVlmPredictor:
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": self.user_prompt},
+                        {"type": "text", "text": instruction},
                         {"type": "image_url", "image_url": {"url": data_url}},
                     ],
                 }

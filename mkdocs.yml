@@ -53,6 +53,7 @@ nav:
   - The data flywheel: flywheel.md
   - Evidence: evidence.md
   - Orchestration & recovery: orchestration.md
+  - Studio: studio.md
   - Rollouts: rollouts.md
   - Serving & deployment: serving.md
   - Plugin author guide: plugins.md
